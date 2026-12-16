@@ -179,8 +179,77 @@ if [[ -z "$CONTAINER_IP" && -n "$CONTAINER" && "$have_incus" == 1 ]]; then
   [[ -n "$CONTAINER_IP" ]] && log "container $CONTAINER -> $CONTAINER_IP"
 fi
 
+# ---- zero-arg auto-discovery ------------------------------------------------
+# When neither --container nor --container-ip was given, the installer used to
+# die with "could not determine the collector proxy address". Instead, wire the
+# sibling discovery module (wp_discovery.py, stdlib-only, already copied into
+# $BRIDGE_DIR above) in directly: it inspects the Incus runtime/CLI for active
+# collector/proxy instances, queries mDNS/DNS-SD (_telemetry-bridge._tcp.local),
+# listens for the UDP beacon, and falls back to a DNS SRV lookup. The first hit
+# wins and its origin is printed, so the operator sees where the proxy was found.
+#
+# The discovery module returns {"origin": "http(s)://host:port", "via": ...}.
+# The relay dials host:port, so the scheme is stripped here (urlsplit handles
+# IPv6 literals and a missing port correctly). PROXY_PORT is only used when the
+# discovered origin carries no port of its own.
+discover_collector_ip() {
+  python3 - "$BRIDGE_DIR" "$PROXY_PORT" <<'PY'
+import os, sys
+bridge_dir, proxy_port = sys.argv[1], sys.argv[2]
+# The installer copies every sibling .py into $BRIDGE_DIR; import from there so
+# the module the bridge will actually use is the one consulted here.
+sys.path.insert(0, bridge_dir)
+try:
+    import wp_discovery
+except ImportError as exc:
+    sys.stderr.write("discovery module unavailable: %s\n" % exc)
+    sys.exit(1)
+try:
+    found = wp_discovery.discover_collector(
+        secret=os.environ.get("WP_DISCOVERY_SECRET", ""),
+        timeout=float(os.environ.get("WP_BRIDGE_DISCOVERY_TIMEOUT", "3")))
+except Exception as exc:  # a discovery layer must never crash the installer
+    sys.stderr.write("discovery failed: %s\n" % exc)
+    sys.exit(1)
+if not found:
+    sys.exit(1)
+origin = found.get("origin", "")
+# urlsplit is stdlib and parses IPv6 literals and a missing port correctly.
+from urllib.parse import urlsplit
+try:
+    parts = urlsplit(origin if "//" in origin else "http://" + origin)
+except ValueError:
+    sys.exit(1)
+host = parts.hostname or ""
+port = str(parts.port) if parts.port else ""
+if not host:
+    sys.exit(1)
+if not port:
+    port = proxy_port
+# Print "host port" on one line; the installer splits it.
+print("%s %s" % (host, port))
+PY
+}
+
+if [[ -z "$CONTAINER_IP" && -z "$CONTAINER" ]]; then
+  # True zero-arg path: no container name, no pinned address. Ask discovery.
+  log ""
+  log "no --container / --container-ip given: discovering the collector proxy"
+  log "  (Incus runtime, mDNS/DNS-SD _telemetry-bridge._tcp.local, UDP beacon, DNS SRV)"
+  DISCOVERED="$(discover_collector_ip || true)"
+  if [[ -n "$DISCOVERED" ]]; then
+    CONTAINER_IP="${DISCOVERED%% *}"
+    DISCOVERED_PORT="${DISCOVERED##* }"
+    [[ -n "$DISCOVERED_PORT" && "$DISCOVERED_PORT" != "$CONTAINER_IP" ]] && PROXY_PORT="$DISCOVERED_PORT"
+    log "discovered collector proxy -> $CONTAINER_IP:$PROXY_PORT"
+  else
+    log "no collector found via any discovery layer."
+  fi
+fi
+
 [[ -n "$CONTAINER_IP" ]] || die \
 "could not determine the collector proxy address.
+  Discovery (Incus runtime, mDNS/DNS-SD, UDP beacon, DNS SRV) found nothing.
   Either:  --container <incus-container-name>   (needs the incus CLI on this host)
   Or:      --container-ip <address>             (when Incus runs elsewhere)
   The address must be reachable from *this* host: for a bridge network
