@@ -38,34 +38,12 @@ jobs:
     name: Nix flake check (no build)
     runs-on: ubuntu-latest
     steps:
-      - name: Diagnose git credential environment (debug)
-        env:
-          TOKEN_FROM_CONTEXT: ${{ github.token }}
-        run: |
-          echo "=== git version ==="
-          git --version
-          echo "=== git config --list --show-origin (credential + http) ==="
-          git config --list --show-origin 2>&1 | grep -iE "credential|http\.|extraheader|helper" || echo "(none matched)"
-          echo "=== token presence (length only, never the value) ==="
-          echo "GITHUB_TOKEN length: ${#GITHUB_TOKEN}"
-          echo "GH_TOKEN length: ${#GH_TOKEN}"
-          echo "ACTIONS_RUNTIME_TOKEN length: ${#ACTIONS_RUNTIME_TOKEN}"
-          echo "github.token context length: ${#TOKEN_FROM_CONTEXT}"
-          echo "=== which git credential helpers exist ==="
-          command -v git-credential-manager git-credential-manager-core git-credential-store 2>&1 || echo "(no credential helper binaries found)"
-          echo "=== anonymous ls-remote (repo is private, expect failure) ==="
-          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-            git ls-remote "https://github.com/${GITHUB_REPOSITORY}" HEAD 2>&1 | head -3 || echo "(ls-remote failed - expected without auth)"
-          echo "=== authenticated ls-remote using GITHUB_TOKEN via extraheader ==="
-          if [ -n "${GITHUB_TOKEN:-}" ]; then
-            AUTH=$(echo -n "x-access-token:${GITHUB_TOKEN}" | base64 -w0)
-            GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-              git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" \
-              ls-remote "https://github.com/${GITHUB_REPOSITORY}" HEAD 2>&1 | head -3 || echo "(authenticated ls-remote failed)"
-          else
-            echo "GITHUB_TOKEN empty - cannot test authenticated ls-remote"
-          fi
       - name: Checkout (SHA-256 repo)
+        env:
+          # The automatic token is NOT exposed as the GITHUB_TOKEN env var on this
+          # runner (it reads as empty), but it IS available via the github.token
+          # context. Map it explicitly so the checkout can authenticate.
+          GIT_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
@@ -73,26 +51,19 @@ jobs:
           # a SHA-1 repo, so fetching from the SHA-256 remote is refused with
           # "mismatched algorithms". Init explicitly as SHA-256.
           git init --object-format=sha256 -q
-          # Auth: the ubuntu-latest runner pre-installs Git Credential Manager
-          # (GCM) as a credential helper, and it is consulted even with
-          # GIT_TERMINAL_PROMPT=0 — when it returns no stored credential git falls
-          # back to prompting, which fails with "could not read Username ...
-          # terminal prompts disabled". Neutralizing the config layers
-          # (GIT_CONFIG_NOSYSTEM / GIT_CONFIG_GLOBAL) is not enough because GCM can
-          # also be wired in via the GIT_CONFIG_COUNT/GIT_CONFIG_KEY_* environment
-          # variables. The bulletproof fix is to supply the credential DIRECTLY with
-          # an inline credential helper passed via -c (command-line config, highest
-          # precedence): git calls it, it echoes the username + token, and no prompt
-          # or external helper is ever consulted. We also clear GIT_CONFIG_COUNT and
-          # the config layers so no other helper interferes. No credentials go in the
-          # remote URL — GitHub rejects a token in the URL password field.
+          # Auth: neutralize every git config layer so no credential helper (the
+          # runner's Git Credential Manager) is consulted and never prompts, then
+          # send the token solely in the Authorization header. The token comes from
+          # the GIT_TOKEN env var (mapped from the github.token context above),
+          # because the GITHUB_TOKEN env var is empty on this runner. No credentials
+          # go in the remote URL — GitHub rejects a token in the URL password field.
           export GIT_CONFIG_NOSYSTEM=1
           export GIT_CONFIG_GLOBAL=/dev/null
           export GIT_CONFIG_COUNT=0
-          unset GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1 || true
+          AUTH=$(echo -n "x-access-token:${GIT_TOKEN}" | base64 -w0)
           git remote add origin https://github.com/${GITHUB_REPOSITORY}
           GIT_TERMINAL_PROMPT=0 git \
-            -c 'credential.helper=!f() { echo "username=x-access-token"; echo "password=$GITHUB_TOKEN"; }; f' \
+            -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" \
             -c protocol.version=2 \
             fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +${GITHUB_REF}:refs/checkout
           git checkout --force refs/checkout
@@ -106,21 +77,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (SHA-256 repo)
+        env:
+          # The automatic token is NOT exposed as the GITHUB_TOKEN env var on this
+          # runner (it reads as empty), but it IS available via the github.token
+          # context. Map it explicitly so the checkout can authenticate.
+          GIT_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
           git init --object-format=sha256 -q
-          # See the nix-check job for the full rationale: the runner's Git Credential
-          # Manager prompts despite GIT_TERMINAL_PROMPT=0. Supply the credential
-          # directly with an inline credential helper via -c (highest precedence),
-          # and clear the config layers + GIT_CONFIG_COUNT so no other helper runs.
+          # See the nix-check job for the full rationale: neutralize every git config
+          # layer so no credential helper prompts, and send the token (from the
+          # GIT_TOKEN env var mapped from github.token) solely in the Authorization
+          # header. The GITHUB_TOKEN env var is empty on this runner.
           export GIT_CONFIG_NOSYSTEM=1
           export GIT_CONFIG_GLOBAL=/dev/null
           export GIT_CONFIG_COUNT=0
-          unset GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1 || true
+          AUTH=$(echo -n "x-access-token:${GIT_TOKEN}" | base64 -w0)
           git remote add origin https://github.com/${GITHUB_REPOSITORY}
           GIT_TERMINAL_PROMPT=0 git \
-            -c 'credential.helper=!f() { echo "username=x-access-token"; echo "password=$GITHUB_TOKEN"; }; f' \
+            -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" \
             -c protocol.version=2 \
             fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +${GITHUB_REF}:refs/checkout
           git checkout --force refs/checkout
