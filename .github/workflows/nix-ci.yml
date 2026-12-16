@@ -32,6 +32,18 @@ jobs:
     name: Nix flake check (no build)
     runs-on: ubuntu-latest
     steps:
+      - name: Diagnose git credential environment (debug)
+        run: |
+          echo "=== git version ==="
+          git --version
+          echo "=== git config --list --show-origin (credential + http) ==="
+          git config --list --show-origin 2>&1 | grep -iE "credential|http\.|extraheader|helper" || echo "(none matched)"
+          echo "=== GIT_CONFIG_* env ==="
+          env | grep -iE "^GIT_CONFIG|^GCM|^GITHUB_TOKEN=" | sed 's/=.*TOKEN.*/=<redacted>/' || echo "(none)"
+          echo "=== is GITHUB_TOKEN set? ==="
+          if [ -n "${GITHUB_TOKEN:-}" ]; then echo "GITHUB_TOKEN is set (length ${#GITHUB_TOKEN})"; else echo "GITHUB_TOKEN is EMPTY/UNSET"; fi
+          echo "=== which git credential helpers exist ==="
+          command -v git-credential-manager git-credential-manager-core git-credential-store 2>&1 || echo "(no credential helper binaries found)"
       - name: Checkout (SHA-256 repo)
         run: |
           mkdir -p "$GITHUB_WORKSPACE"
