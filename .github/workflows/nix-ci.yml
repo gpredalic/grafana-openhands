@@ -38,12 +38,17 @@ jobs:
           git --version
           echo "=== git config --list --show-origin (credential + http) ==="
           git config --list --show-origin 2>&1 | grep -iE "credential|http\.|extraheader|helper" || echo "(none matched)"
-          echo "=== GIT_CONFIG_* env ==="
-          env | grep -iE "^GIT_CONFIG|^GCM|^GITHUB_TOKEN=" | sed 's/=.*TOKEN.*/=<redacted>/' || echo "(none)"
-          echo "=== is GITHUB_TOKEN set? ==="
-          if [ -n "${GITHUB_TOKEN:-}" ]; then echo "GITHUB_TOKEN is set (length ${#GITHUB_TOKEN})"; else echo "GITHUB_TOKEN is EMPTY/UNSET"; fi
+          echo "=== GIT_CONFIG_* / GCM / token env (names only, values redacted) ==="
+          env | grep -iE "^GIT_CONFIG|^GCM|TOKEN|SECRET" | sed -E 's/=.*/=<redacted>/' || echo "(none)"
+          echo "=== token presence checks (length only, never the value) ==="
+          for v in GITHUB_TOKEN GH_TOKEN ACTIONS_RUNTIME_TOKEN GITHUB_STEP_SUMMARY; do
+            if [ -n "${!v:-}" ]; then echo "$v: set (length ${#!v})"; else echo "$v: EMPTY/UNSET"; fi
+          done
           echo "=== which git credential helpers exist ==="
           command -v git-credential-manager git-credential-manager-core git-credential-store 2>&1 || echo "(no credential helper binaries found)"
+          echo "=== can we reach the remote anonymously? (ls-remote, no auth) ==="
+          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
+            git ls-remote https://github.com/${GITHUB_REPOSITORY} HEAD 2>&1 | head -3 || echo "(ls-remote failed — expected without auth)"
       - name: Checkout (SHA-256 repo)
         run: |
           mkdir -p "$GITHUB_WORKSPACE"
