@@ -284,6 +284,32 @@ def _looks_like_collector(addr: str) -> bool:
     return ip.is_private or ip.is_loopback
 
 
+# Interface names that are never the host-reachable Incus bridge link: the
+# Docker bridge, Linux bridge/veth plumbing, and loopback. A container running
+# both Incus networking and Docker reports docker0 alongside eth0, and dict
+# iteration order is arbitrary, so docker0 can come first and be unreachable
+# from the host. Filter on the interface NAME (the state.network dict key).
+_SKIP_IFACE_PREFIXES = ("docker0", "br-", "veth")
+_SKIP_IFACE_NAMES = ("lo",)
+
+
+def _is_internal_iface(iface: str) -> bool:
+    return iface in _SKIP_IFACE_NAMES or iface.startswith(_SKIP_IFACE_PREFIXES)
+
+
+def _tcp_reachable(addr: str, port: int, timeout: float = 1.0) -> bool:
+    """True only if a TCP connect to (addr, port) succeeds within timeout."""
+    try:
+        sock = socket.create_connection((addr, port), timeout=timeout)
+    except OSError:
+        return False
+    try:
+        sock.close()
+    except OSError:
+        pass
+    return True
+
+
 def incus_bridge_peers() -> list[dict]:
     peers: list[dict] = []
     if _run(["which", "incus"]).strip():
@@ -295,6 +321,8 @@ def incus_bridge_peers() -> list[dict]:
                     name = row.get("name", "")
                     addrs = (row.get("state", {}).get("network", {}) or {})
                     for iface, info in addrs.items():
+                        if _is_internal_iface(iface):
+                            continue
                         for entry in (info.get("addresses") or []):
                             addr = entry.get("address", "")
                             if _looks_like_collector(addr):
@@ -382,11 +410,18 @@ def discover_collector(secret: str = "", node_id: str = "",
                 return {"origin": origin, "via": "beacon",
                         "node_id": body.get("node_id", node_id)}
     if LAYER_INCUS:
-        for peer in incus_bridge_peers():
-            addr = peer.get("address")
-            if addr:
-                return {"origin": f"http://{addr}:8543", "via": "incus",
-                        "node_id": node_id}
+        candidates = [p.get("address") for p in incus_bridge_peers()
+                      if p.get("address")]
+        if candidates:
+            # Prefer the first candidate whose proxy port actually accepts a
+            # TCP connect: a container running both Incus and Docker reports
+            # internal bridge addresses (e.g. docker0) that are unreachable
+            # from the host, and dict order can put those first. Fall back to
+            # the first candidate so discovery still returns something.
+            addr = next((a for a in candidates
+                         if _tcp_reachable(a, 8543, 1.0)), candidates[0])
+            return {"origin": f"http://{addr}:8543", "via": "incus",
+                    "node_id": node_id}
     if LAYER_SRV:
         for rec in srv_lookup():
             host, port = rec.get("host"), rec.get("port")
