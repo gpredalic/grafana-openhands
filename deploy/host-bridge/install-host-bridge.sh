@@ -4,7 +4,9 @@
 #   curl -fsSL <raw-url>/install-host-bridge.sh | bash -s -- --container wp-collector
 #
 # What it does:
-#   1. copies wp-host-bridge.py into ~/.local/share/workstation-pulse/bridge/
+#   1. copies wp-host-bridge.py AND its sibling Python modules (wp_discovery.py,
+#      etc.) into ~/.local/share/workstation-pulse/bridge/ so the bridge's
+#      imports resolve from the installed copy
 #   2. finds the collector container's current Incus-side address
 #   3. proves the proxy behind that address is actually healthy (--probe)
 #   4. installs a systemd *user* unit (plus linger) so it starts at boot and
@@ -91,10 +93,32 @@ PYVER="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
 log "python3 $PYVER"
 
 mkdir -p "$BRIDGE_DIR" || die "cannot create $BRIDGE_DIR"
-cp "$HERE/wp-host-bridge.py" "$BRIDGE_DIR/wp-host-bridge.py" || die "copy failed"
-cp "$HERE/wp-bridge-check.py" "$BRIDGE_DIR/wp-bridge-check.py" 2>/dev/null || true
+# Copy every sibling Python module that lives next to this installer into the
+# target dir, NOT just wp-host-bridge.py. wp-host-bridge.py imports the
+# stdlib-only sibling module wp_discovery (and may import more in future), so
+# copying a single file makes `--self-test` (and every run) crash with
+# ModuleNotFoundError. Loop over all *.py here so any current or future sibling
+# module is installed alongside the bridge. wp-host-bridge.py and wp_discovery.py
+# are required (die if a copy fails); other siblings are best-effort.
+required_modules="wp-host-bridge.py wp_discovery.py"
+for src in "$HERE"/*.py; do
+  [ -e "$src" ] || continue
+  base="$(basename "$src")"
+  if cp "$src" "$BRIDGE_DIR/$base"; then
+    :
+  else
+    case " $required_modules " in
+      *" $base "*) die "copy failed: $base" ;;
+      *) log "warning: could not copy optional sibling $base" ;;
+    esac
+  fi
+done
+# Fail fast if a required module is somehow missing after the copy loop.
+for req in $required_modules; do
+  [ -e "$BRIDGE_DIR/$req" ] || die "required module missing after copy: $req"
+done
 chmod 0755 "$BRIDGE_DIR"/*.py
-log "installed $BRIDGE_DIR/wp-host-bridge.py"
+log "installed $BRIDGE_DIR/wp-host-bridge.py (+ siblings: $(cd "$BRIDGE_DIR" && ls *.py | tr '\n' ' '))"
 
 # built-in gates must pass on the copy that will actually run
 python3 "$BRIDGE_DIR/wp-host-bridge.py" --self-test -q || die "bridge self-test failed"
