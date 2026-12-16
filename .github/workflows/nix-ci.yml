@@ -13,6 +13,12 @@ name: Nix CI — Workstation Pulse Bridge
     branches: [main]
   workflow_dispatch:   # manual trigger from the Actions tab
 
+# Grant the automatic GITHUB_TOKEN read access to repository contents so the
+# manual checkout can fetch the private repo. Without this the token may be
+# scoped to nothing and the fetch is rejected.
+permissions:
+  contents: read
+
 env:
   # The flake's package sets already set allowUnfree=true (zfs / NVIDIA drivers),
   # but set it at the nix level too so `nix flake check` and `nix build` agree.
@@ -38,17 +44,24 @@ jobs:
           git --version
           echo "=== git config --list --show-origin (credential + http) ==="
           git config --list --show-origin 2>&1 | grep -iE "credential|http\.|extraheader|helper" || echo "(none matched)"
-          echo "=== GIT_CONFIG_* / GCM / token env (names only, values redacted) ==="
-          env | grep -iE "^GIT_CONFIG|^GCM|TOKEN|SECRET" | sed -E 's/=.*/=<redacted>/' || echo "(none)"
-          echo "=== token presence checks (length only, never the value) ==="
-          for v in GITHUB_TOKEN GH_TOKEN ACTIONS_RUNTIME_TOKEN GITHUB_STEP_SUMMARY; do
-            if [ -n "${!v:-}" ]; then echo "$v: set (length ${#!v})"; else echo "$v: EMPTY/UNSET"; fi
-          done
+          echo "=== token presence (length only, never the value) ==="
+          echo "GITHUB_TOKEN length: ${#GITHUB_TOKEN}"
+          echo "GH_TOKEN length: ${#GH_TOKEN}"
+          echo "ACTIONS_RUNTIME_TOKEN length: ${#ACTIONS_RUNTIME_TOKEN}"
           echo "=== which git credential helpers exist ==="
           command -v git-credential-manager git-credential-manager-core git-credential-store 2>&1 || echo "(no credential helper binaries found)"
-          echo "=== can we reach the remote anonymously? (ls-remote, no auth) ==="
+          echo "=== anonymous ls-remote (repo is private, expect failure) ==="
           GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-            git ls-remote https://github.com/${GITHUB_REPOSITORY} HEAD 2>&1 | head -3 || echo "(ls-remote failed — expected without auth)"
+            git ls-remote "https://github.com/${GITHUB_REPOSITORY}" HEAD 2>&1 | head -3 || echo "(ls-remote failed - expected without auth)"
+          echo "=== authenticated ls-remote using GITHUB_TOKEN via extraheader ==="
+          if [ -n "${GITHUB_TOKEN:-}" ]; then
+            AUTH=$(echo -n "x-access-token:${GITHUB_TOKEN}" | base64 -w0)
+            GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
+              git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" \
+              ls-remote "https://github.com/${GITHUB_REPOSITORY}" HEAD 2>&1 | head -3 || echo "(authenticated ls-remote failed)"
+          else
+            echo "GITHUB_TOKEN empty - cannot test authenticated ls-remote"
+          fi
       - name: Checkout (SHA-256 repo)
         run: |
           mkdir -p "$GITHUB_WORKSPACE"
