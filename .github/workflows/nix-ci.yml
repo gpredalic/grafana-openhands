@@ -1,0 +1,53 @@
+name: Nix CI — Workstation Pulse Bridge
+
+# Runs all Nix validation and building on GitHub's runners instead of a
+# low-memory host. The flake fetches nixpkgs (~3.7 GB) and evaluates the full
+# package set, which would OOM a shared host — GitHub runners have ample memory.
+
+# Note: "on" is quoted so standard YAML parsers treat it as a string key, not
+# the boolean true. GitHub Actions accepts both forms.
+"on":
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:   # manual trigger from the Actions tab
+
+env:
+  # The flake's package sets already set allowUnfree=true (zfs / NVIDIA drivers),
+  # but set it at the nix level too so `nix flake check` and `nix build` agree.
+  NIX_CONFIG: "allowUnfree=true"
+
+jobs:
+  nix-check:
+    name: Nix flake check (no build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Validate flake, NixOS module, and apps (no build)
+        run: nix flake check --no-build
+
+  nix-build:
+    name: Build workstation-pulse-bridge
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Build the bridge package against real nixpkgs
+        run: nix build .#workstation-pulse-bridge
+      - name: Resolve the built binary to a real file for upload
+        # `result` is a symlink into the store, and the wrapped binary may itself
+        # be a symlink. `cp` does NOT dereference symlinks by default, and
+        # upload-artifact@v4 does NOT follow symlinks either — so a plain cp would
+        # upload a broken symlink. Use `cp -L` to dereference into a real file.
+        # NOTE: the wrapper references store paths (PYTHONPATH, iproute2/incus),
+        # so the artifact is a Nix-store-bound binary, not a portable executable.
+        run: cp -L result/bin/workstation-pulse-bridge ./workstation-pulse-bridge
+      - name: Upload built binary as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: workstation-pulse-bridge
+          path: ./workstation-pulse-bridge

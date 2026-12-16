@@ -1,0 +1,27 @@
+# dependencies & build output
+node_modules/
+frontend/dist/
+__pycache__/
+*.pyc
+*.tsbuildinfo
+
+# isolated Python environments (run.sh creates .venv/ here; installers create
+# venv/ inside their own prefix, which is never in the tree)
+.venv/
+venv/
+
+# runtime state
+backend/data/
+logs/
+.run/
+*.log
+backend/certs/
+
+# build output at repo root (the published bundle lives at ./extension.js)
+dist/
+# agent working scratch
+.agent_tmp/
+# working audit artifacts (not part of the shipped repo)
+VERIFIER_*.md
+# superseded patch artifacts from prior passes
+*.patch

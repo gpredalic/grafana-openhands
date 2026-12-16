@@ -1,0 +1,62 @@
+# Workstation Pulse — TLS reverse proxy (Caddy), USER unit (rootless).
+#
+#   cp deploy/user/workstation-pulse-proxy.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now workstation-pulse-proxy
+#
+# deploy/install-user.sh does this and generates the Caddyfile for you.
+#
+# Why this works without root:
+#   * port 8443 is unprivileged, so no CAP_NET_BIND_SERVICE, no sysctl;
+#   * XDG_DATA_HOME / XDG_CONFIG_HOME / XDG_STATE_HOME are redirected under
+#     ~/.local/share/workstation-pulse, so Caddy keeps its local CA, its issued
+#     certs, its config autosave and its runtime state inside $HOME;
+#   * WP_ACCESS_LOG moves the access log out of /var/log/caddy (see the
+#     {$WP_ACCESS_LOG:...} placeholder in deploy/reverse-proxy/Caddyfile).
+#   * `caddy trust` cannot be used here: it needs the admin API, which the shipped
+#     Caddyfile turns off, and it writes to system trust stores. Import the root CA
+#     from %h/.local/share/workstation-pulse/caddy/pki/authorities/local/root.crt
+#     instead — install-user.sh prints the exact command.
+
+[Unit]
+Description=Workstation Pulse HTTPS/WSS reverse proxy (Caddy, rootless)
+After=workstation-pulse.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Everything Caddy persists stays under $HOME.
+Environment=WP_HOME=%h/.local/share/workstation-pulse
+Environment=XDG_DATA_HOME=%h/.local/share/workstation-pulse
+Environment=XDG_CONFIG_HOME=%h/.config/workstation-pulse
+Environment=XDG_STATE_HOME=%h/.local/state/workstation-pulse
+Environment=WP_ACCESS_LOG=%h/.local/state/workstation-pulse/caddy/access.log
+# WP_LAN_IP adds an IP-literal site address (Caddy mints `IP Address:<ip>` for
+# it) and sets `default_sni`, which is what makes a pasted https://<ip>:<port>
+# work: clients send no SNI for an IP literal, so there is otherwise nothing to
+# select the certificate on. deploy/install-user.sh uncommented this line with the
+# address it detected (or --lan-ip). Leave it unset for a loopback-only install:
+# the Caddyfile default (127.0.0.1) keeps the config valid.
+#Environment=WP_LAN_IP=<lan-ip>
+# Explicit PATH so a Caddy you installed under ~/.local/bin (the usual rootless
+# location: a pinned static binary from a GitHub release) resolves too.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+ExecStart=/usr/bin/env caddy run --config %h/.config/workstation-pulse/Caddyfile --adapter caddyfile
+
+Restart=always
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+
+# Best-effort, same reasoning as workstation-pulse.service: enable after confirming
+# a clean start on your host.
+# ProtectSystem=strict
+# PrivateTmp=true
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=workstation-pulse-proxy
+
+[Install]
+WantedBy=default.target

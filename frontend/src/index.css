@@ -1,0 +1,90 @@
+/* Workstation Pulse — standalone SPA entry stylesheet.
+
+   Design language: Apple design + editorial minimalism.
+     * monochrome neutral canvas, frosted elevated surfaces;
+     * Nunito as the single family — Bold (700–800) for every header, card
+       title and metric callout;
+     * tabular figures everywhere a number can change, so a 1.5s live tick
+       never causes layout jitter;
+     * one structural line weight: a crisp 1px hairline.
+
+   Tokens and the component vocabulary live in ./styles (the single design
+   source shared with the Canvas App). */
+@import "./styles/tokens.css";
+@import "./styles/components.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /* Tailwind's default border colour is a hard hex; pin it to the hairline
+     token so every `border` utility in the cards reads the theme. */
+  * {
+    border-color: var(--hairline);
+  }
+
+  html,
+  body {
+    min-height: 100%;
+  }
+
+  /* calm neutral canvas: a single very low-contrast wash, no decorative
+     gradient. The frosted cards are what carry the depth. */
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-display);
+    font-weight: 600;
+    /* Nunito is a variable-ish static set; antialiasing keeps the 700–800
+     * weights crisp at the small editorial sizes used for labels. */
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    /* numbers never shift the grid when they change */
+    font-variant-numeric: tabular-nums;
+    transition: background 420ms var(--ease-out-soft), color 320ms var(--ease-out-soft);
+  }
+
+  /* Editorial hierarchy: Nunito Bold / 800 headings, tight tracking. */
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    font-weight: 800;
+    letter-spacing: -0.022em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* every numeric surface in the system uses tabular figures */
+  .num,
+  .tnum,
+  .kpi {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1, "lnum" 1;
+  }
+
+  /* monospace only for commands, paths and log lines */
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--c-live) 30%, transparent);
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: color-mix(in oklab, var(--ink-3) 60%, transparent);
+    border-radius: 999px;
+  }
+}
+

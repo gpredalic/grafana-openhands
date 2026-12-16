@@ -1,0 +1,73 @@
+# Workstation Pulse — collector, USER unit (rootless).
+#
+#   mkdir -p ~/.config/systemd/user
+#   cp deploy/user/workstation-pulse.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now workstation-pulse
+#   loginctl enable-linger "$USER"      # start at boot, no login session needed
+#
+# deploy/install-user.sh does all of that. If your distro has no user manager at
+# all, it falls back to ./deploy/stack-user.sh start (nohup) and says so.
+#
+# Everything this unit touches lives under $HOME: the repo copy, the SQLite DB
+# (which holds BMC passwords and node tokens), and the logs. No /etc, no /var.
+# %h is the running user's home; install-user.sh substitutes the literal path.
+
+[Unit]
+Description=Workstation Pulse telemetry collector (dashboard, API, WebSocket)
+Documentation=file://%h/.local/share/workstation-pulse/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# These are the paths install-user.sh actually creates ($PREFIX/backend,
+# $PREFIX/frontend/dist). They used to say .../collector/backend and
+# .../collector/frontend/dist, a layout no installer ever produced: uvicorn then
+# fails with ModuleNotFoundError: No module named 'app' before it can bind, and
+# Restart=always flaps the unit. The nohup fallback (stack-user.sh) cd's into
+# $PREFIX/backend itself, which is why only a systemd host ever hit this.
+WorkingDirectory=%h/.local/share/workstation-pulse/backend
+# The venv install-user.sh builds, not `/usr/bin/env python3`: on Ubuntu 24.04
+# and Debian 12 the system interpreter is EXTERNALLY-MANAGED (PEP 668), so its
+# packages cannot be installed by this project at all, and a host that happens to
+# have them may have any version. install-user.sh rewrites this token to the
+# interpreter it actually created (and verified imports), so a re-run with
+# --no-venv or --prefix cannot leave a unit naming a python that does not exist.
+ExecStart=%h/.local/share/workstation-pulse/venv/bin/python -m uvicorn app.main:app \
+    --host 127.0.0.1 --port 8090 --no-server-header --proxy-headers --forwarded-allow-ips 127.0.0.1
+
+Environment=WP_HOST=127.0.0.1
+Environment=WP_PORT=8090
+Environment=WP_REQUIRE_NODE_TOKEN=1
+Environment=WP_TICK_SECONDS=1.5
+Environment=WP_HISTORY_SECONDS=1800
+Environment=WP_DB_PATH=%h/.local/share/workstation-pulse/workstation-pulse.db
+Environment=WP_FRONTEND_DIST=%h/.local/share/workstation-pulse/frontend/dist
+
+# Optional secrets (mode 0600), created by install-user.sh.
+EnvironmentFile=-%h/.config/workstation-pulse/env
+
+Restart=always
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+
+# Rootless hardening is best-effort: ProtectSystem/ProtectHome/PrivateTmp need
+# user-namespace privileges some distros deny to unprivileged users, and a unit
+# the manager refuses fails at *start*, not at load. Left commented so the stack
+# always comes up; enable them once they verify clean on your host.
+# ProtectSystem=strict
+# ProtectHome=read-only
+# PrivateTmp=true
+
+LimitNOFILE=8192
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=workstation-pulse
+
+[Install]
+# default.target is the user-session equivalent of multi-user.target; with
+# loginctl enable-linger it is reached at boot without a login session.
+WantedBy=default.target

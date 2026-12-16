@@ -1,0 +1,76 @@
+# Workstation Pulse — collector service (the dashboard + API + WebSocket).
+#
+#   sudo cp deploy/workstation-pulse.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now workstation-pulse
+#
+# Install the repo at /opt/workstation-pulse first (deploy/install.sh does it).
+#
+# Security posture:
+#   * binds 127.0.0.1 only — the collector has no auth of its own, so the TLS
+#     reverse proxy (deploy/reverse-proxy/) is the only network listener;
+#   * host agents must present a per-node bearer token (WP_REQUIRE_NODE_TOKEN=1
+#     is the default), so an unknown host can neither inject telemetry nor read
+#     BMC credentials out of /api/agent/config;
+#   * the SQLite DB holds BMC/Redfish passwords and node tokens -> StateDirectory
+#     gives it a 0700 private dir, UMask=0077 keeps new files owner-only.
+#
+# The collectors shell out to nvidia-smi, ipmitool, zpool, incus and journalctl.
+# That is why this unit runs as root: /dev/nvidia*, /dev/ipmi0, /dev/zfs,
+# /run/incus/unix.socket and the journal are all outside an unprivileged user's
+# reach. To de-privilege instead, create a user in the `render video incus
+# systemd-journal ipmi` groups, point WP_USER at it, and expect some collectors
+# to report `unavailable` — the UI shows that honestly rather than guessing.
+
+[Unit]
+Description=Workstation Pulse telemetry collector (dashboard, API, WebSocket)
+Documentation=file:///opt/workstation-pulse/README.md
+After=network-online.target incus.socket
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/workstation-pulse/backend
+# The isolated venv deploy/install.sh builds (PEP 668: on Ubuntu 24.04 / Debian
+# 12 the system python3 is EXTERNALLY-MANAGED, so `pip install` into it is
+# refused and this project cannot add its dependencies there). install.sh rewrites
+# this path to the interpreter it created and verified, so --prefix or an existing
+# environment cannot leave the unit naming a python that does not exist.
+ExecStart=/opt/workstation-pulse/venv/bin/python -m uvicorn app.main:app \
+    --host 127.0.0.1 --port 8090 --no-server-header --proxy-headers --forwarded-allow-ips 127.0.0.1
+
+Environment=WP_HOST=127.0.0.1
+Environment=WP_PORT=8090
+Environment=WP_REQUIRE_NODE_TOKEN=1
+Environment=WP_TICK_SECONDS=1.5
+Environment=WP_HISTORY_SECONDS=1800
+
+StateDirectory=workstation-pulse
+Environment=WP_DB_PATH=/var/lib/workstation-pulse/workstation-pulse.db
+
+# Optional secrets that must not live in this unit file (mode 0600):
+#   WP_NODE_TOKEN is per-node and belongs to the *agent*, not the collector.
+EnvironmentFile=-/etc/workstation-pulse/env
+
+Restart=always
+RestartSec=3
+UMask=0077
+
+# Hardening. ProtectSystem=full (not strict): the collectors need /run/incus,
+# /run/dbus and /var/log/journal, and psutil/sensors read a wide /proc surface.
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=false
+LockPersonality=true
+RestrictSUIDSGID=true
+MemoryDenyWriteExecute=false
+LimitNOFILE=8192
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=workstation-pulse
+
+[Install]
+WantedBy=multi-user.target

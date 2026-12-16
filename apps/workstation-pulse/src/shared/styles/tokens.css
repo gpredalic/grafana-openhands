@@ -1,0 +1,108 @@
+/* Workstation Pulse design tokens — Apple design language fused with editorial
+   minimalism.
+
+   Palette rules:
+     * calm neutral background (no decorative gradients), near-white in light,
+       near-black in dark;
+     * frosted / elevated surfaces: translucent surfaces that sit *on* the
+       background with a single soft elevation shadow, never the dual-direction
+       extrusion of the previous neumorphic pass;
+     * crisp 1px hairlines as the only structural line weight;
+     * semantic accents reserved for health state, used sparingly.
+
+   Scoped to .wp-root: the standalone SPA puts that class on <html>, the Agent
+   Canvas App puts it on its own root element. Neither touches host :root. */
+.wp-root {
+  /* Typography: Nunito is the single family. Bold (700–800) carries every
+     header, title and metric callout; tabular figures keep 1.5s live ticks
+     from jittering the layout. */
+  --font-display: "Nunito", ui-rounded, "Segoe UI", "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Menlo", "Cascadia Code", monospace;
+
+  /* Apple-style radii: generous but restrained. */
+  --radius-bento: 22px;
+  --radius-bento-lg: 26px;
+  --radius-tile: 14px;
+  --radius-track: 999px;
+
+  /* one shared easing curve for every transition */
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* semantic status accents (same role in both themes) */
+  --c-live: #22d3ee;
+  --c-ok: #34d399;
+  --c-warn: #fbbf24;
+  --c-crit: #fb7185;
+  --c-idle: #94a3b8;
+}
+
+/* ---- dark: near-black canvas, frosted translucent surfaces ---- */
+.wp-root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* calm neutral canvas — a single very low-contrast wash, not a gradient */
+  --bg: #0d0f12;
+  --bg-grad-a: #121418;
+  --bg-grad-b: #0a0c0f;
+
+  /* frosted surfaces: translucent white that reads as glass over the canvas */
+  --surface: rgba(255, 255, 255, 0.05);
+  --surface-hi: rgba(255, 255, 255, 0.08);
+  --surface-lo: rgba(255, 255, 255, 0.02);
+  /* recessed wells sit one step below the surface */
+  --well: rgba(0, 0, 0, 0.28);
+  /* tracks, gauge rings, pill bases */
+  --track: rgba(255, 255, 255, 0.08);
+
+  /* ink: high-contrast neutral text, three weights of emphasis */
+  --ink: #f5f6f8;
+  --ink-2: #b6b9c2;
+  --ink-3: #828a96;
+
+  /* the only structural line weight in the system */
+  --hairline: rgba(255, 255, 255, 0.10);
+  --hairline-strong: rgba(255, 255, 255, 0.18);
+
+  /* single-direction elevation; no extrusion, no inner light */
+  --shadow-raised: 0 24px 48px -18px rgba(0, 0, 0, 0.42),
+    0 1px 1px 0 rgba(255, 255, 255, 0.02);
+  --shadow-raised-sm: 0 12px 26px -12px rgba(0, 0, 0, 0.36),
+    0 1px 1px 0 rgba(255, 255, 255, 0.02);
+  --shadow-inset: inset 0 1px 1px 0 rgba(0, 0, 0, 0.30),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-inset-sm: inset 0 1px 1px 0 rgba(0, 0, 0, 0.25);
+  --shadow-press: 0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 6px 16px -8px rgba(0, 0, 0, 0.34);
+}
+
+/* ---- light: near-white canvas, frosted white surfaces ---- */
+.wp-root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f4f5f7;
+  --bg-grad-a: #f7f8fa;
+  --bg-grad-b: #eef0f3;
+
+  --surface: rgba(255, 255, 255, 0.78);
+  --surface-hi: rgba(255, 255, 255, 0.92);
+  --surface-lo: rgba(255, 255, 255, 0.58);
+  --well: rgba(0, 0, 0, 0.05);
+  --track: rgba(0, 0, 0, 0.06);
+
+  --ink: #111214;
+  --ink-2: #4a4d54;
+  --ink-3: #7a7e86;
+
+  --hairline: rgba(18, 22, 29, 0.08);
+  --hairline-strong: rgba(18, 22, 29, 0.16);
+
+  --shadow-raised: 0 20px 40px -16px rgba(0, 0, 0, 0.16),
+    0 1px 1px 0 rgba(0, 0, 0, 0.04);
+  --shadow-raised-sm: 0 10px 22px -10px rgba(0, 0, 0, 0.12),
+    0 1px 1px 0 rgba(0, 0, 0, 0.03);
+  --shadow-inset: inset 0 1px 1px 0 rgba(0, 0, 0, 0.06),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+  --shadow-inset-sm: inset 0 1px 1px 0 rgba(0, 0, 0, 0.05);
+  --shadow-press: 0 0 0 1px rgba(0, 0, 0, 0.08),
+    0 6px 14px -8px rgba(0, 0, 0, 0.12);
+}

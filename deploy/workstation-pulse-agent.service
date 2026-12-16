@@ -1,0 +1,91 @@
+# Workstation Pulse telemetry agent — runs ON the machine being observed and
+# pushes to the collector through its TLS proxy.
+#
+#   sudo mkdir -p /opt/workstation-pulse
+#   sudo cp backend/agent/host-agent.py /opt/workstation-pulse/
+#   sudo cp deploy/workstation-pulse-agent.service /etc/systemd/system/
+#   systemctl edit workstation-pulse-agent        # paste the token drop-in below
+#   sudo systemctl daemon-reload && sudo systemctl enable --now workstation-pulse-agent
+#
+# The token comes from the dashboard: open "+ Add Node / BMC" on the node, then
+# "Rotate token" — it is shown once. It travels only as the X-Node-Token header
+# (never a URL query param, which would end up in access logs).
+#
+# Drop-in (systemctl edit workstation-pulse-agent):
+#   [Service]
+#   Environment=WP_NODE_TOKEN=paste-the-token-here
+#   Environment=WP_CA_BUNDLE=/etc/ssl/certs/workstation-pulse-ca.crt
+# chmod 600 the drop-in afterwards; systemd leaves override files 0644 by default.
+#
+# Two ways to get this host's numbers into the dashboard:
+#   * mode agent_push  -> this unit pushes to the collector (--server), and the
+#     agent needs no inbound port, so --no-serve is the safe default below.
+#   * mode agent_poll  -> the collector fetches http://<this-host>:8091; drop
+#     --no-serve, set --agent-host 0.0.0.0, and keep the token: the agent then
+#     answers 403 to any poller that does not present it.
+#
+# Zero-config: when --server / WP_SERVER is empty, the agent discovers the
+# collector over mDNS/beacon/Incus/SRV and enrolls automatically (set
+# WP_DISCOVERY_SECRET in the drop-in for the cryptographic enrollment path).
+
+[Unit]
+Description=Workstation Pulse telemetry agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# One file, no venv required. psutil is optional: without it the agent falls
+# back to /proc and still reports CPU, memory, ZFS, GPU identity and services.
+ExecStart=/usr/bin/env python3 /opt/workstation-pulse/host-agent.py \
+  --node-id ${WP_NODE_ID:-$(hostname)} \
+  --no-serve \
+  --interval 1.5 \
+  --pin incus,docker,openhands,qwen38-flash-next
+
+# The collector origin this agent pushes to. When empty, the agent discovers the
+# collector over the zero-config discovery protocol (mDNS/beacon/Incus/SRV) and
+# enrolls automatically. Set it to pin the origin explicitly.
+# Environment=WP_SERVER=https://<collector-host>:8443
+# Discovery secret for the cryptographic enrollment path (0600 drop-in).
+# Environment=WP_DISCOVERY_SECRET=<shared-secret>
+
+# TLS trust for an https collector origin. Without WP_CA_BUNDLE the self-signed
+# proxy certificate fails verification; WP_INSECURE=1 skips verification
+# (bring-up only — the agent prints a warning every run when it is set).
+# Environment=WP_CA_BUNDLE=/etc/ssl/certs/workstation-pulse-ca.crt
+
+# ---- optional: BMC / IPMI + Redfish collection on this host ----------------
+# Set these to the real address of this host's BMC (a placeholder here, not a
+# baked deployment value).
+# Environment=WP_BMC_HOST=<bmc-ip>
+# Environment=WP_BMC_USER=ADMIN
+# Environment=WP_BMC_INTERFACE=lanplus
+# Environment=WP_REDFISH_URL=https://<bmc-ip>
+# The password belongs in a 0600 drop-in, never in this file:
+#   systemctl edit workstation-pulse-agent  ->  [Service]
+#                                               Environment=WP_BMC_PASSWORD=secret
+
+# ---- per-node bearer token (also passable as --token) ---------------------
+# Environment=WP_NODE_TOKEN=
+
+# GPU counters need the NVIDIA toolchain; running as root lets NVML/nvidia-smi
+# read every device. Swap in a user in the `render video` groups instead and
+# expect the GPU card to report unavailable if the device nodes are not readable.
+User=root
+Group=render
+
+Restart=always
+RestartSec=3
+Nice=10
+
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=true
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=workstation-pulse-agent
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "name": "workstation-pulse",
+  "display_name": "Workstation Pulse",
+  "version": "1.0.0",
+  "description": "Live hardware, GPU, BMC, Incus and systemd telemetry for workstation and fleet nodes, streamed from the Workstation Pulse collector service.",
+  "entrypoint": "extension.js",
+  "icon": "icon.svg",
+  "contributes": {
+    "pages": [
+      {
+        "id": "pulse",
+        "title": "Workstation Pulse",
+        "path": "/pulse",
+        "nav_label": "Workstation Pulse",
+        "description": "Real-time workstation & infrastructure observability dashboard"
+      }
+    ]
+  }
+}
