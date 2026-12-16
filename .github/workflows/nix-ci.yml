@@ -39,6 +39,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Diagnose git credential environment (debug)
+        env:
+          TOKEN_FROM_CONTEXT: ${{ github.token }}
         run: |
           echo "=== git version ==="
           git --version
@@ -48,6 +50,7 @@ jobs:
           echo "GITHUB_TOKEN length: ${#GITHUB_TOKEN}"
           echo "GH_TOKEN length: ${#GH_TOKEN}"
           echo "ACTIONS_RUNTIME_TOKEN length: ${#ACTIONS_RUNTIME_TOKEN}"
+          echo "github.token context length: ${#TOKEN_FROM_CONTEXT}"
           echo "=== which git credential helpers exist ==="
           command -v git-credential-manager git-credential-manager-core git-credential-store 2>&1 || echo "(no credential helper binaries found)"
           echo "=== anonymous ls-remote (repo is private, expect failure) ==="
