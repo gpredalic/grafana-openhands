@@ -40,22 +40,30 @@ jobs:
           # a SHA-1 repo, so fetching from the SHA-256 remote is refused with
           # "mismatched algorithms". Init explicitly as SHA-256.
           git init --object-format=sha256 -q
-          # Auth: the runner's git consults a credential helper and prompts for a
-          # username even with GIT_TERMINAL_PROMPT=0, which fails the fetch with
-          # "could not read Username ... terminal prompts disabled". The fix is to
-          # point GIT_CONFIG_GLOBAL at a file that sets core.credentialHelper=none,
-          # so git never consults any helper and never prompts; the token then rides
-          # solely in the http.<origin>.extraheader Authorization header (username
-          # "x-access-token", the only accepted git token username). No credentials
-          # go in the remote URL — GitHub rejects a token in the URL password field.
-          # (printf, not a heredoc: the YAML run block indents every line, and a
-          # heredoc terminator must sit at column 0, so a heredoc would break here.)
-          printf '[core]\n\tcredentialHelper = none\n' > /tmp/ci-gitconfig
-          export GIT_CONFIG_GLOBAL=/tmp/ci-gitconfig
+          # Auth: the ubuntu-latest runner ships a SYSTEM-level git config
+          # (/etc/gitconfig) that sets credential.helper, and git consults it even
+          # with GIT_TERMINAL_PROMPT=0 — so the fetch fails with "could not read
+          # Username ... terminal prompts disabled". GIT_CONFIG_GLOBAL only
+          # overrides the *global* (user) config, NOT the system config, so it is
+          # not enough on its own. The bulletproof fix is to neutralize every
+          # config layer and pass the auth on the command line (highest
+          # precedence):
+          #   GIT_CONFIG_NOSYSTEM=1   -> ignore /etc/gitconfig (system)
+          #   GIT_CONFIG_GLOBAL=/dev/null -> ignore the user global config
+          #   -c credential.helper=none -> no helper, no prompt (command-line wins)
+          #   -c http.<origin>.extraheader=... -> token rides in the Authorization
+          #       header (username "x-access-token", the only accepted git token
+          #       username). No credentials in the remote URL — GitHub rejects a
+          #       token in the URL password field.
+          export GIT_CONFIG_NOSYSTEM=1
+          export GIT_CONFIG_GLOBAL=/dev/null
           AUTH=$(echo -n "x-access-token:${GITHUB_TOKEN}" | base64 -w0)
           git remote add origin https://github.com/${GITHUB_REPOSITORY}
-          git config --local http.https://github.com/.extraheader "AUTHORIZATION: basic $AUTH"
-          GIT_TERMINAL_PROMPT=0 git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +${GITHUB_REF}:refs/checkout
+          GIT_TERMINAL_PROMPT=0 git \
+            -c credential.helper=none \
+            -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" \
+            -c protocol.version=2 \
+            fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +${GITHUB_REF}:refs/checkout
           git checkout --force refs/checkout
       - uses: DeterminateSystems/nix-installer-action@main
       - uses: DeterminateSystems/magic-nix-cache-action@main
@@ -71,16 +79,19 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
           git init --object-format=sha256 -q
-          # See the nix-check job for the full rationale: GIT_CONFIG_GLOBAL with
-          # core.credentialHelper=none stops the runner's git from consulting a
-          # credential helper and prompting; the token rides in the extraheader.
-          # printf (not a heredoc) because the YAML run block indents every line.
-          printf '[core]\n\tcredentialHelper = none\n' > /tmp/ci-gitconfig
-          export GIT_CONFIG_GLOBAL=/tmp/ci-gitconfig
+          # See the nix-check job for the full rationale: the runner's system-level
+          # git config sets credential.helper and prompts despite GIT_TERMINAL_PROMPT=0.
+          # Neutralize every config layer (GIT_CONFIG_NOSYSTEM + GIT_CONFIG_GLOBAL=/dev/null)
+          # and pass credential.helper=none + the extraheader on the command line.
+          export GIT_CONFIG_NOSYSTEM=1
+          export GIT_CONFIG_GLOBAL=/dev/null
           AUTH=$(echo -n "x-access-token:${GITHUB_TOKEN}" | base64 -w0)
           git remote add origin https://github.com/${GITHUB_REPOSITORY}
-          git config --local http.https://github.com/.extraheader "AUTHORIZATION: basic $AUTH"
-          GIT_TERMINAL_PROMPT=0 git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +${GITHUB_REF}:refs/checkout
+          GIT_TERMINAL_PROMPT=0 git \
+            -c credential.helper=none \
+            -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" \
+            -c protocol.version=2 \
+            fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +${GITHUB_REF}:refs/checkout
           git checkout --force refs/checkout
       - uses: DeterminateSystems/nix-installer-action@main
       - uses: DeterminateSystems/magic-nix-cache-action@main
