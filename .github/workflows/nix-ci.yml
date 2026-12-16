@@ -19,10 +19,12 @@ name: Nix CI — Workstation Pulse Bridge
 permissions:
   contents: read
 
-env:
-  # The flake's package sets already set allowUnfree=true (zfs / NVIDIA drivers),
-  # but set it at the nix level too so `nix flake check` and `nix build` agree.
-  NIX_CONFIG: "allowUnfree=true"
+# NOTE: no workflow-level NIX_CONFIG here. The flake's nixpkgs package sets
+# already set config.allowUnfree = true (zfs / NVIDIA drivers), so evaluation
+# allows unfree without a global NIX_CONFIG. Setting NIX_CONFIG="allowUnfree=true"
+# at the workflow level breaks the Determinate Nix tooling (magic-nix-cache runs
+# `nix-store --import`, which rejects the legacy `allowUnfree=true` syntax with
+# "syntax error in configuration line"). Let the flake own the unfree setting.
 
 jobs:
   # NOTE: this repo is SHA-256 (GitHub requires it for new repos). GitHub Actions
