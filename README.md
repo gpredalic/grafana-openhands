@@ -1081,6 +1081,48 @@ nix build .#workstation-pulse-agent      # or .#default
 nix flake check                          # evaluates package + module
 ```
 
+#### Note: this repository is a SHA-256 git repository
+
+This repository uses the SHA-256 object format (GitHub creates new repositories
+with SHA-256 and does not accept SHA-1 pushes to them). Nix's libgit2 backend
+only supports SHA-1 by default (SHA-256 support is experimental and off), so
+fetching this repository directly as a flake input fails with:
+
+```
+fatal: mismatched algorithms: client sha1; server sha256
+error: hash '...' has wrong length for hash algorithm 'sha1'
+```
+
+This is a known upstream limitation tracked in
+[NixOS/nix#11561](https://github.com/NixOS/nix/issues/11561) (the fix,
+[NixOS/nix#16997](https://github.com/NixOS/nix/pull/16997), is still open, so no
+released Nix can read a SHA-256 repository).
+
+The repository therefore stays SHA-256 on the remote, and the supported way to
+consume it with Nix is to extract the tree into a SHA-1 repository first. The
+project's own CI (`.github/workflows/nix-ci.yml`) does exactly this: it fetches
+the SHA-256 remote into a temporary SHA-256 repository, then extracts the tree
+into a fresh SHA-1 repository that Nix reads. To reproduce that locally:
+
+```bash
+# 1. Fetch the SHA-256 remote into a temporary SHA-256 repo
+git init --object-format=sha256 /tmp/wp-sha256
+git -C /tmp/wp-sha256 remote add origin <repo-url>
+git -C /tmp/wp-sha256 fetch --depth=1 origin main
+
+# 2. Extract the tree into a fresh SHA-1 repo that Nix can read
+mkdir -p /tmp/wp-sha1 && git -C /tmp/wp-sha256 init -q   # default SHA-1
+git -C /tmp/wp-sha256 archive main | tar -x -C /tmp/wp-sha1
+cd /tmp/wp-sha1 && git add -A && git commit -m "snapshot" --allow-empty
+
+# 3. Now Nix sees a SHA-1 tree and the flake fetch succeeds
+nix flake metadata /tmp/wp-sha1
+```
+
+Do **not** attempt to re-create the remote as SHA-1: GitHub rejects a SHA-1 push
+to a SHA-256 repository with "the receiving end does not support this
+repository's hash algorithm", so the remote must stay SHA-256.
+
 ### Placing the environment file (the node token)
 
 The per-node token is **never** passed on the command line (argv is
