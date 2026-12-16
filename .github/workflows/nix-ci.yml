@@ -89,6 +89,8 @@ jobs:
           
           # Stage and commit in the SHA-1 repo so Nix sees a clean git tree
           cd "$GITHUB_WORKSPACE"
+          git config --local user.name "GitHub Actions"
+          git config --local user.email "actions@github.com"
           git add -A
           git commit -m "Checkout for Nix (SHA-1 repo)" --allow-empty
       - uses: DeterminateSystems/nix-installer-action@main
@@ -146,6 +148,8 @@ jobs:
           
           # Stage and commit in the SHA-1 repo so Nix sees a clean git tree
           cd "$GITHUB_WORKSPACE"
+          git config --local user.name "GitHub Actions"
+          git config --local user.email "actions@github.com"
           git add -A
           git commit -m "Checkout for Nix (SHA-1 repo)" --allow-empty
       - uses: DeterminateSystems/nix-installer-action@main
