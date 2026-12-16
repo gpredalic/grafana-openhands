@@ -1,0 +1,75 @@
+# Workstation Pulse — host telemetry agent, USER unit (rootless).
+#
+# Runs on a *sub-node* (ai-dev, vibe-workspace, ...) as an ordinary user and pushes
+# telemetry to the collector over the TLS proxy. No root, no inbound port.
+#
+#   cp deploy/user/workstation-pulse-agent@.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now workstation-pulse-agent@ai-dev
+#   loginctl enable-linger "$USER"
+#
+# The token is a secret, so it does not go in this file. Put it in an env file the
+# unit reads (install-user.sh prints the exact block):
+#   install -d -m 700 ~/.config/workstation-pulse
+#   printf 'WP_NODE_TOKEN=...\n' > ~/.config/workstation-pulse/agent.env
+#   chmod 600 ~/.config/workstation-pulse/agent.env
+#   systemctl --user restart workstation-pulse-agent@<node>
+#
+# Rootless means rootless: `sensors`, `nvidia-smi`, `zpool` and `ipmitool -I lanplus`
+# all work for an ordinary user, but the *system journal* needs membership of
+# `systemd-journal`, and the Incus socket needs the incus group. Those collectors
+# report `unavailable` with the exact command they tried — the UI never shows a
+# made-up number in their place.
+#
+# Variable names below are the ones host-agent.py actually reads:
+#   WP_NODE_ID, WP_SERVER, WP_NODE_TOKEN, WP_CA_BUNDLE, WP_INSECURE,
+#   WP_AGENT_INTERVAL, WP_AGENT_PORT, WP_AGENT_HOST, WP_BMC_*, WP_REDFISH_*, WP_PIN
+
+[Unit]
+Description=Workstation Pulse host agent for node %i (pushes telemetry to the collector)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/workstation-pulse/agent
+# The host agent is one stdlib-only file: no venv, no pip, nothing installed on
+# the monitored machine (backend/tests/test_agent_stdlib_only.py enforces that).
+# Do not "fix" this to the collector's venv interpreter — a sub-node may be a
+# stock distro box where that path does not exist.
+#
+# NixOS: there is no /usr/bin/env and no /usr/bin/python3 on that system, so
+# `/usr/bin/env python3` fails at step EXEC. systemd resolves a bare command
+# through the unit's PATH instead, which is the portable form: it finds the
+# distro python on Debian/Ubuntu/Arch and the Nix python3 on NixOS. The agent is
+# stdlib-only, so any python3 >= 3.9 works and the collector's venv is not needed.
+Environment=PATH=/run/current-system/sw/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=python3 host-agent.py --node-id %i --no-serve
+
+# Push only (--no-serve): the agent binds nothing, so there is no port to open,
+# firewall, or proxy. WP_SERVER is the *collector* origin, reached over TLS here.
+# When empty, the agent discovers the collector over mDNS/beacon/Incus/SRV and
+# enrolls automatically (set WP_DISCOVERY_SECRET in agent.env for that path).
+Environment=WP_SERVER=
+Environment=WP_AGENT_INTERVAL=1.5
+# Verify the proxy: copy the Caddy local CA root.crt out of the collector user's
+# ~/.local/share/workstation-pulse/caddy/pki/authorities/local/ and point at it.
+Environment=WP_CA_BUNDLE=%h/.local/share/workstation-pulse/ca/workstation-pulse-ca.crt
+# WP_INSECURE=1 skips verification. Bring-up only, never with a node token in play:
+# an unverified TLS peer sees the bearer token, which can inject telemetry and read
+# BMC credentials from /api/agent/config.
+# Environment=WP_INSECURE=1
+
+EnvironmentFile=-%h/.config/workstation-pulse/agent.env
+
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=workstation-pulse-agent-%i
+
+[Install]
+WantedBy=default.target

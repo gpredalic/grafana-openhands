@@ -1,0 +1,93 @@
+name: Nix CI — Workstation Pulse Bridge
+
+# Runs all Nix validation and building on GitHub's runners instead of a
+# low-memory host. The flake fetches nixpkgs (~3.7 GB) and evaluates the full
+# package set, which would OOM a shared host — GitHub runners have ample memory.
+
+# Note: "on" is quoted so standard YAML parsers treat it as a string key, not
+# the boolean true. GitHub Actions accepts both forms.
+"on":
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:   # manual trigger from the Actions tab
+
+env:
+  # The flake's package sets already set allowUnfree=true (zfs / NVIDIA drivers),
+  # but set it at the nix level too so `nix flake check` and `nix build` agree.
+  NIX_CONFIG: "allowUnfree=true"
+
+jobs:
+  # NOTE: this repo is SHA-256 (GitHub requires it for new repos). GitHub Actions
+  # checkout@v4 runs a plain `git init`, which creates a SHA-1 repo by default,
+  # so fetching from the SHA-256 remote fails with "fatal: mismatched algorithms:
+  # client sha1; server sha256". A plain `git init` does NOT honor the global
+  # core.hashAlgorithm config (verified locally against the real remote), so the
+  # reliable fix is to init the repo explicitly as SHA-256. We do that with a
+  # manual checkout: `git init --object-format=sha256`, fetch the event ref, and
+  # check it out. GITHUB_REF is a fetchable ref for every trigger (push -> refs/
+  # heads/main, PR -> refs/pull/N/head, workflow_dispatch -> refs/heads/main).
+  nix-check:
+    name: Nix flake check (no build)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (SHA-256 repo)
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          # GitHub requires SHA-256 for new repos, but a plain `git init` creates
+          # a SHA-1 repo, so fetching from the SHA-256 remote is refused with
+          # "mismatched algorithms". Init explicitly as SHA-256.
+          git init --object-format=sha256 -q
+          # Mirror the official actions/checkout@v4 auth EXACTLY (src/git-auth-helper.ts
+          # + src/git-command-manager.ts):
+          #   1. NO credentials in the remote URL. GitHub rejects a token in the URL
+          #      password field ("Password authentication is not supported").
+          #   2. The token is sent via the http.<origin>.extraheader Authorization
+          #      header with username "x-access-token" (the only accepted git token
+          #      username).
+          #   3. GIT_TERMINAL_PROMPT=0 + GCM_INTERACTIVE=Never disable git's credential
+          #      prompting so the runner's credential helper returns empty credentials
+          #      without prompting; git then sends only the extraheader -> authenticates.
+          GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=Never AUTH=$(echo -n "x-access-token:${GITHUB_TOKEN}" | base64 -w0)
+          git remote add origin https://github.com/${GITHUB_REPOSITORY}
+          git config --local http.https://github.com/.extraheader "AUTHORIZATION: basic $AUTH"
+          GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=Never git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +${GITHUB_REF}:refs/checkout
+          git checkout --force refs/checkout
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Validate flake, NixOS module, and apps (no build)
+        run: nix flake check --no-build
+
+  nix-build:
+    name: Build workstation-pulse-bridge
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (SHA-256 repo)
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git init --object-format=sha256 -q
+          GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=Never AUTH=$(echo -n "x-access-token:${GITHUB_TOKEN}" | base64 -w0)
+          git remote add origin https://github.com/${GITHUB_REPOSITORY}
+          git config --local http.https://github.com/.extraheader "AUTHORIZATION: basic $AUTH"
+          GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=Never git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +${GITHUB_REF}:refs/checkout
+          git checkout --force refs/checkout
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Build the bridge package against real nixpkgs
+        run: nix build .#workstation-pulse-bridge
+      - name: Resolve the built binary to a real file for upload
+        # `result` is a symlink into the store, and the wrapped binary may itself
+        # be a symlink. `cp` does NOT dereference symlinks by default, and
+        # upload-artifact@v4 does NOT follow symlinks either — so a plain cp would
+        # upload a broken symlink. Use `cp -L` to dereference into a real file.
+        # NOTE: the wrapper references store paths (PYTHONPATH, iproute2/incus),
+        # so the artifact is a Nix-store-bound binary, not a portable executable.
+        run: cp -L result/bin/workstation-pulse-bridge ./workstation-pulse-bridge
+      - name: Upload built binary as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: workstation-pulse-bridge
+          path: ./workstation-pulse-bridge

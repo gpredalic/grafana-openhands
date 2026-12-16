@@ -1,0 +1,34 @@
+{
+  "name": "workstation-pulse-canvas-app",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "OpenHands App (Canvas Extensions API) that renders the Workstation Pulse telemetry dashboard inside Agent Canvas.",
+  "scripts": {
+    "sync": "node scripts/sync-shared.mjs",
+    "check-sync": "node scripts/sync-shared.mjs --check",
+    "build": "npm run sync && npm run check-sync && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit && vite build && node scripts/publish-entrypoint.mjs",
+    "check": "node scripts/validate.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "framer-motion": "^12.23.24",
+    "lucide-react": "^0.545.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.1.14",
+    "@tailwindcss/vite": "^4.3.5",
+    "@testing-library/dom": "^10.4.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.1",
+    "@vitejs/plugin-react": "^5.0.4",
+    "jsdom": "^25.0.1",
+    "tailwindcss": "^4.1.14",
+    "typescript": "^5.9.3",
+    "vite": "^7.1.9",
+    "vitest": "^3.2.7"
+  }
+}

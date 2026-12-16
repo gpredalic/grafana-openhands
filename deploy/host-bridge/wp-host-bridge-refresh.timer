@@ -1,0 +1,16 @@
+# Re-check the collector container's address on a timer.
+#
+# A container recreated after a host reboot can land on a different DHCP lease,
+# which would leave the bridge relaying to an address that no longer exists.
+# OnBootSec gives Incus time to come up before the first run.
+
+[Unit]
+Description=Workstation Pulse host bridge address refresh timer
+
+[Timer]
+OnBootSec=60
+OnUnitActiveSec=@INTERVAL@
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

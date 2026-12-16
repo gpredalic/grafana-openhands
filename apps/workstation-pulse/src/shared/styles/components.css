@@ -1,0 +1,811 @@
+/* Workstation Pulse component vocabulary — Apple design language fused with
+   editorial minimalism.
+
+   Structural rules (the whole system derives from these four):
+     * one line weight: a crisp 1px hairline, never a thick border;
+     * surfaces are frosted and elevated, never extruded (no dual-direction
+       light/shadow, no inner highlight);
+     * generous gutters and generous padding — whitespace is a design element;
+     * semantic colour is reserved for health state, never for decoration.
+
+   Class-scoped under .wp-root, so it is safe to reuse inside another host page
+   (Agent Canvas owns the outer chrome). */
+@layer components {
+  /* ------------------------------------------------------------------ *
+   * Surfaces
+   * ------------------------------------------------------------------ */
+
+  /* frosted elevated card = the bento tile */
+  .neu {
+    background: var(--surface);
+    backdrop-filter: blur(14px) saturate(1.12);
+    -webkit-backdrop-filter: blur(14px) saturate(1.12);
+    border: 1px solid var(--hairline);
+    /* a slightly stronger top hairline reads as the light edge of a raised
+       surface, the one directional cue in the whole system */
+    border-top-color: var(--hairline-strong);
+    border-radius: var(--radius-bento);
+    box-shadow: var(--shadow-raised);
+    transition: box-shadow 360ms var(--ease-out-soft),
+      border-color 360ms var(--ease-out-soft),
+      background 360ms var(--ease-out-soft);
+  }
+
+  /* smaller surface: tiles inside a card, fleet tiles, chips */
+  .neu-tile {
+    background: var(--surface-hi);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-tile);
+    box-shadow: var(--shadow-raised-sm);
+    transition: box-shadow 240ms var(--ease-out-soft),
+      border-color 240ms var(--ease-out-soft);
+  }
+
+  /* recessed well: gauges, sparkline frames, log wells */
+  .neu-inset {
+    background: var(--well);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-tile);
+    box-shadow: var(--shadow-inset);
+  }
+
+  /* track: gauge ring, bar rail, pill base */
+  .neu-track {
+    background: var(--track);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-track);
+    overflow: hidden;
+  }
+
+  /* a flat pressed control (no elevation, no shadow) */
+  .neu-press {
+    background: var(--surface-lo);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-track);
+  }
+
+  /* Apple-style control: rounded, solid, lifts on hover, sinks on press */
+  .neu-btn {
+    background: var(--surface-hi);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-track);
+    box-shadow: var(--shadow-press);
+    font-weight: 700;
+    transition: box-shadow 180ms var(--ease-out-soft),
+      transform 180ms var(--ease-out-soft),
+      border-color 180ms var(--ease-out-soft),
+      color 180ms linear;
+  }
+  .neu-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    border-color: var(--hairline-strong);
+    box-shadow: var(--shadow-raised-sm);
+  }
+  .neu-btn:active:not(:disabled) {
+    transform: translateY(0);
+    box-shadow: var(--shadow-inset-sm);
+  }
+  .neu-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* input field: a recessed well, not a raised box */
+  .neu-field {
+    background: var(--well);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-tile);
+    box-shadow: var(--shadow-inset-sm);
+    color: var(--ink);
+    font-weight: 700;
+    padding: 0.6rem 0.85rem;
+    width: 100%;
+    transition: border-color 180ms var(--ease-out-soft),
+      box-shadow 180ms var(--ease-out-soft);
+  }
+  .neu-field:focus {
+    outline: none;
+    border-color: color-mix(in oklab, var(--c-live) 60%, var(--hairline));
+    box-shadow: var(--shadow-inset-sm),
+      0 0 0 2px color-mix(in oklab, var(--c-live) 30%, transparent);
+  }
+  .neu-field::placeholder {
+    color: var(--ink-3);
+    font-weight: 600;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Typography — Nunito Bold carries every header, title and callout.
+   * ------------------------------------------------------------------ */
+
+  /* card / section title: sentence-case bold, tight tracking, ink colour */
+  .card-title {
+    font-family: var(--font-display);
+    font-weight: 800;
+    font-size: 0.94rem;
+    line-height: 1.15;
+    letter-spacing: -0.012em;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* quiet counter-text under a title */
+  .kicker {
+    font-weight: 700;
+    font-size: 0.72rem;
+    line-height: 1.4;
+    letter-spacing: -0.005em;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* small uppercase editorial labels (the only uppercase text in the system) */
+  .label {
+    font-weight: 700;
+    font-size: 0.62rem;
+    letter-spacing: 0.11em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+
+  /* primary metric callout. tabular-nums + a fixed digit width means a 1.5s
+     tick that changes 9 → 10 never shifts a single other glyph. */
+  .kpi {
+    font-weight: 800;
+    letter-spacing: -0.028em;
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1, "lnum" 1;
+    line-height: 1.05;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Bento grid — deliberate spans, generous gutters.
+   *
+   *   The grid is *pane*-driven, not viewport-driven. A docked Canvas pane
+   *   is ~340px wide inside a 2800px window, so a viewport @media tier would
+   *   keep it twelve columns and squeeze a wp-span-6 card into ~170px — every
+   *   inner grid-cols-2/3/4 and every fixed-px gauge then overflows that
+   *   column. The tiers below measure the bento's own inline size via
+   *   @container, so the same markup collapses correctly wherever it is
+   *   mounted:
+   *     * < 768px   — one column
+   *     * 768–1023  — two columns (full-width cards take both)
+   *     * ≥ 1024px  — twelve columns, spans as declared below
+   *
+   *   .wp-bento-wrap declares the measurement context; .wp-bento and its
+   *   .wp-span-* descendants query it (a container query always measures the
+   *   nearest *ancestor* container, never itself).
+   * ------------------------------------------------------------------ */
+  .wp-bento-wrap {
+    /* the element whose inline size the tiers below measure */
+    /* longhand + shipped shorthand, so both names match whatever the host
+       browser has implemented */
+    container-query-type: inline;
+    container-type: inline;
+  }
+  .wp-bento {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1.5rem;
+    align-items: start;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Container-driven inner grids.
+   *
+   *   .wp-card (the bento surface) declares its own inline size as a
+   *   measurement context, so these utilities collapse by the *card's* width
+   *   rather than the window's. That is what stops a 340px pane's single
+   *   column from being handed a three-column graph row it cannot hold.
+   * ------------------------------------------------------------------ */
+  .wp-card {
+    /* inline-size containment only: a bento card is a block that fills its
+       grid cell, so its width is never content-derived and containment is
+       a no-op for layout. Applied to the card surface, never to .neu/.neu-tile
+       (those are inline-flex controls that shrink to their content). */
+    container-query-type: inline;
+    container-type: inline;
+  }
+  .wp-col {
+    display: grid;
+    gap: 1rem;
+    grid-template-columns: 1fr;
+    align-items: start;
+  }
+  @container (min-width: 520px) {
+    .wp-col--2 {
+      grid-template-columns: repeat(2, 1fr);
+    }
+    /* a wide child inside any container-driven surface takes the whole row */
+    .wp-col .wp-span-2 {
+      grid-column: span 2;
+    }
+  }
+  @container (min-width: 640px) {
+    .wp-col--3 {
+      grid-template-columns: repeat(3, 1fr);
+    }
+  }
+  @container (min-width: 760px) {
+    .wp-col--4 {
+      grid-template-columns: repeat(4, 1fr);
+    }
+  }
+  /* a third tier for surfaces that want three columns only when they are
+     genuinely wide (the alert centre, the fleet strip) */
+  @container (min-width: 900px) {
+    .wp-col--3wide {
+      grid-template-columns: repeat(3, 1fr);
+    }
+  }
+  /* surfaces that pair up at a readable width and only go three-up when
+     they are genuinely wide (the alert centre, the fleet strip) */
+  @container (min-width: 520px) {
+    .wp-col--2to3 {
+      grid-template-columns: repeat(2, 1fr);
+    }
+  }
+  @container (min-width: 900px) {
+    .wp-col--2to3 {
+      grid-template-columns: repeat(3, 1fr);
+    }
+  }
+  /* surfaces that pair up at a readable width and go four-up when wide */
+  @container (min-width: 520px) {
+    .wp-col--2to4 {
+      grid-template-columns: repeat(2, 1fr);
+    }
+  }
+  @container (min-width: 760px) {
+    .wp-col--2to4 {
+      grid-template-columns: repeat(4, 1fr);
+    }
+  }
+  /* narrow surfaces hide counter-text that would collide with its neighbour */
+  @container (max-width: 520px) {
+    .wp-hide-narrow {
+      display: none;
+    }
+    /* a narrow surface is a *surface*, not a broken layout: the callout
+     * shrinks to read, it never overflows its column */
+    .wp-card {
+      --wp-kpi-size: 1.1rem;
+      --wp-gauge-size: 96px;
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Pane tiers — @container when the browser supports it.
+   * ------------------------------------------------------------------ */
+  @supports (container-type: inline) {
+    @container (min-width: 768px) {
+      .wp-bento {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 1.75rem;
+      }
+      /* at the two-column tier only the full-width cards span both; the rest
+       * pair up one-per-column, which is what makes the bento readable in a
+       * docked pane */
+      .wp-span-12 {
+        grid-column: span 2;
+      }
+    }
+    @container (min-width: 1024px) {
+      .wp-bento {
+        grid-template-columns: repeat(12, 1fr);
+        gap: 2rem;
+      }
+    }
+    @container (min-width: 1280px) {
+      .wp-bento {
+        gap: 2.25rem;
+      }
+    }
+    /* span utilities written as plain CSS so they are independent of whichever
+       Tailwind version the host compiles (frontend uses v3, the App uses v4). */
+    @container (min-width: 1024px) {
+      .wp-span-4 {
+        grid-column: span 4;
+      }
+      .wp-span-5 {
+        grid-column: span 5;
+      }
+      .wp-span-6 {
+        grid-column: span 6;
+      }
+      .wp-span-7 {
+        grid-column: span 7;
+      }
+      .wp-span-8 {
+        grid-column: span 8;
+      }
+      .wp-span-12 {
+        grid-column: span 12;
+      }
+    }
+  }
+
+  /* Fallback for browsers without container queries: the pre-@container
+     viewport tiers. Kept so an older host still lays out, never 12 columns
+     in a 340px pane. */
+  @supports not (container-type: inline) {
+    @media (min-width: 768px) {
+      .wp-bento {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 1.75rem;
+      }
+      .wp-span-12 {
+        grid-column: span 2;
+      }
+      .wp-col--2 {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      .wp-col .wp-span-2 {
+        grid-column: span 2;
+      }
+    }
+    @media (min-width: 1024px) {
+      .wp-bento {
+        grid-template-columns: repeat(12, 1fr);
+        gap: 2rem;
+      }
+      .wp-span-4 {
+        grid-column: span 4;
+      }
+      .wp-span-5 {
+        grid-column: span 5;
+      }
+      .wp-span-6 {
+        grid-column: span 6;
+      }
+      .wp-span-7 {
+        grid-column: span 7;
+      }
+      .wp-span-8 {
+        grid-column: span 8;
+      }
+      .wp-span-12 {
+        grid-column: span 12;
+      }
+    }
+    @media (min-width: 1280px) {
+      .wp-bento {
+        gap: 2.25rem;
+      }
+      .wp-col--3 {
+        grid-template-columns: repeat(3, 1fr);
+      }
+    }
+    @media (min-width: 1500px) {
+      .wp-col--4 {
+        grid-template-columns: repeat(4, 1fr);
+      }
+    }
+    @media (min-width: 1200px) {
+      .wp-col--3wide {
+        grid-template-columns: repeat(3, 1fr);
+      }
+    }
+    @media (min-width: 1024px) {
+      .wp-col--2to3 {
+        grid-template-columns: repeat(3, 1fr);
+      }
+    }
+    @media (min-width: 1500px) {
+      .wp-col--2to4 {
+        grid-template-columns: repeat(4, 1fr);
+      }
+    }
+    /* the viewport fallback cannot measure a card, so it applies the narrow
+     * callout/gauge sizes at the same viewport tier the bento collapses to */
+    @media (max-width: 767px) {
+      .wp-hide-narrow {
+        display: none;
+      }
+      .wp-card {
+        --wp-kpi-size: 1.1rem;
+        --wp-gauge-size: 96px;
+      }
+    }
+  }
+
+  /* hairline rule to separate editorial sections inside a card */
+  .wp-rule {
+    border-top: 1px solid var(--hairline);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Scroll-driven entrance — GPU-composited, tied to scroll, not to data.
+   *
+   *   Two paths, chosen by the component (BentoCard) from the measured scroll
+   *   surface, because `view()` needs a scroll viewport to anchor to:
+   *     * .wp-rise--scroll  — the surface scrolls: the timeline is the element's
+   *                           position in *that* scroll viewport. A 1.5s tick
+   *                           rewrites text inside the card, but React keeps
+   *                           the same DOM node and the card is already past
+   *                           its animation-range, so it holds its settled
+   *                           state. The entrance can only ever run as the
+   *                           card scrolls into view.
+   *     * .wp-rise--mount   — the surface does NOT scroll (a docked Canvas pane
+   *                           that fits its height, a fixed-height panel):
+   *                           `view()` would have no scroll viewport to anchor
+   *                           to, and the card would be stuck at `from`
+   *                           (opacity: 0) — invisible. Here the entrance runs
+   *                           once on mount instead. React never remounts a
+   *                           card on a telemetry tick, so data updates cannot
+   *                           re-trigger it either.
+   * ------------------------------------------------------------------ */
+  @keyframes wp-rise {
+    /* depth entrance: the surface arrives slightly compressed and below its
+     * resting position, then settles — scale + translate only, so the whole
+     * thing stays on the compositor. */
+    from {
+      opacity: 0;
+      transform: translate3d(0, 28px, 0) scale(0.972);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+  }
+
+  /* the scroll-anchored path, when the measured scroll surface actually scrolls */
+  @supports (animation-timeline: view()) {
+    .wp-rise--scroll,
+    .scroll-rise--scroll {
+      animation: wp-rise 680ms var(--ease-out-soft) both;
+      animation-timeline: view();
+      /* starts as the top edge crosses the viewport, fully settled once ~34%
+       * of the card has been covered. --wp-rise-to per card gives the
+       * deliberate stagger without any JS delay. */
+      animation-range: entry 0% cover var(--wp-rise-to, 34%);
+      animation-fill-mode: both;
+    }
+  }
+
+  /* the mount path: a non-scrolling surface, or a browser without view()
+     timelines (and jsdom, which evaluates no CSS at all). One entrance per
+     mount; React never remounts a card on a telemetry tick, so data updates
+     cannot re-trigger it either. */
+  .wp-rise--mount,
+  .scroll-rise--mount {
+    animation: wp-rise 680ms var(--ease-out-soft) forwards;
+    animation-delay: var(--wp-rise-delay, 0ms);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Settle guard — the entrance is a one-shot reveal, not a scroll state.
+   *
+   *   Once the entrance has run, the card is pinned to its settled state so
+   *   nothing can re-run it: a 1.5s tick, a scroll-back, a re-render. This is
+   *   a guard, not a trigger — it never starts an animation, and it is never
+   *   removed. It is what makes the "tied to scroll, not to data" rule
+   *   provable rather than merely intended.
+   * ------------------------------------------------------------------ */
+  @supports (animation-timeline: view()) {
+    .wp-rise.is-settled,
+    .scroll-rise.is-settled {
+      animation: none;
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Segmented tab bar — the Apple-style control that replaces the single
+   * long page.
+   *
+   *   It lives inside the sticky header (a second row), so one sticky chrome
+   *   element holds both the wordmark row and the tab row: the tabs never
+   *   need a height calculation to stay pinned beneath the header, and a
+   *   docked pane that scrolls keeps them visible.
+   * ------------------------------------------------------------------ */
+  /* the rail the segments sit in: a recessed well, hairline, no extrusion */
+  .wp-tab-group {
+    display: flex;
+    gap: 0.25rem;
+    padding: 0.35rem;
+    border-radius: var(--radius-track);
+    background: var(--well);
+    box-shadow: var(--shadow-inset-sm);
+  }
+  /* a tab: a flat pressed control. The active one changes weight and surface
+     only — colour is reserved for health state, never for decoration. */
+  .wp-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.55rem 1.1rem;
+    border-radius: var(--radius-track);
+    font-weight: 700;
+    font-size: 0.78rem;
+    letter-spacing: -0.01em;
+    line-height: 1.2;
+    color: var(--ink-2);
+    font-variant-numeric: tabular-nums;
+    transition: background 220ms var(--ease-out-soft),
+      color 220ms var(--ease-out-soft),
+      box-shadow 220ms var(--ease-out-soft);
+  }
+  .wp-tab:hover {
+    color: var(--ink);
+    background: color-mix(in oklab, var(--surface-hi) 70%, transparent);
+  }
+  /* active = the pressed segment: a raised surface, the strongest weight.
+     No accent colour — the accent is reserved for health state. */
+  .wp-tab.is-active {
+    color: var(--ink);
+    font-weight: 800;
+    background: var(--surface-hi);
+    box-shadow: var(--shadow-raised-sm);
+  }
+  /* counter-text on a tab (a live count, a gap count): never a box */
+  .wp-tab-badge {
+    font-weight: 700;
+    font-size: 0.62rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-3);
+  }
+  /* a tab whose section is reporting a gap: the badge carries the state */
+  .wp-tab-badge.is-warn {
+    color: var(--c-warn);
+  }
+  .wp-tab-badge.is-crit {
+    color: var(--c-crit);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Pane surface — the scroll region a tab's cards live in.
+   * ------------------------------------------------------------------ */
+  .wp-pane {
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Motion primitives (live-state cues only)
+   * ------------------------------------------------------------------ */
+  @keyframes wp-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  .spin-slow {
+    animation: wp-spin 3.5s linear infinite;
+  }
+
+  /* a single calm pulse — the heartbeat of a live stream */
+  @keyframes wp-pulse {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.45;
+      transform: scale(0.82);
+    }
+  }
+  .live-dot {
+    animation: wp-pulse 1.6s ease-in-out infinite;
+  }
+
+  /* loading shimmer for the log drawer */
+  @keyframes wp-sweep {
+    0% {
+      transform: translateX(-110%);
+    }
+    100% {
+      transform: translateX(320%);
+    }
+  }
+  .sweep::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      color-mix(in oklab, var(--c-live) 12%, transparent),
+      transparent
+    );
+    animation: wp-sweep 2.6s ease-in-out infinite;
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    /* scoped via .wp-root so an injected App bundle never slows host animations */
+    .wp-root,
+    .wp-root *,
+    .wp-root *::before,
+    .wp-root *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+    }
+  }
+}
+
+/* status accent helpers */
+.ink-live {
+  color: var(--c-live);
+}
+.ink-ok {
+  color: var(--c-ok);
+}
+.ink-warn {
+  color: var(--c-warn);
+}
+.ink-crit {
+  color: var(--c-crit);
+}
+.ink-idle {
+  color: var(--c-idle);
+}
+.ink-1 {
+  color: var(--ink);
+}
+.ink-2 {
+  color: var(--ink-2);
+}
+.ink-3 {
+  color: var(--ink-3);
+}
+
+/* ------------------------------------------------------------------ *
+ * Refined status pill — a tinted hairline badge, not a box.
+ * ------------------------------------------------------------------ */
+.wp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.32rem 0.72rem;
+  border-radius: var(--radius-track);
+  border: 1px solid var(--hairline);
+  font-weight: 700;
+  font-size: 0.62rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+/* ------------------------------------------------------------------ *
+ * Editorial header + hero
+ * ------------------------------------------------------------------ */
+.wp-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  border-bottom: 1px solid var(--hairline);
+  transition: background 300ms var(--ease-out-soft),
+    border-color 300ms var(--ease-out-soft);
+}
+.wp-header.is-scrolled {
+  background: color-mix(in oklab, var(--bg) 88%, transparent);
+  backdrop-filter: blur(18px) saturate(1.15);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+}
+
+.wp-wordmark {
+  font-weight: 800;
+  font-size: 1.05rem;
+  letter-spacing: -0.018em;
+  line-height: 1.1;
+  color: var(--ink);
+}
+
+/* the hero headline: editorial, generous, no decorative gradient */
+.wp-hero-title {
+  font-weight: 800;
+  letter-spacing: -0.032em;
+  line-height: 1.06;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* live-stream status rail */
+.wp-stream-rail {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* window selector: a segmented editorial control */
+.wp-window-chip {
+  font-variant-numeric: tabular-nums;
+}
+.wp-window-chip.is-active {
+  border-color: color-mix(in oklab, var(--c-live) 55%, var(--hairline));
+  box-shadow: var(--shadow-inset-sm);
+}
+
+/* fleet tile: a selectable surface, active = recessed */
+.wp-fleet-tile {
+  border-radius: var(--radius-bento);
+  transition: box-shadow 240ms var(--ease-out-soft),
+    border-color 240ms var(--ease-out-soft),
+    transform 240ms var(--ease-out-soft);
+}
+.wp-fleet-tile:hover {
+  transform: translateY(-1px);
+  border-color: var(--hairline-strong);
+}
+.wp-fleet-tile.is-active {
+  background: var(--well);
+  box-shadow: var(--shadow-inset),
+    inset 0 0 0 1px color-mix(in oklab, var(--c-live) 35%, transparent);
+}
+
+/* alert row: a selectable hairline tile */
+.wp-alert-tile {
+  border-radius: var(--radius-tile);
+  transition: border-color 240ms var(--ease-out-soft),
+    box-shadow 240ms var(--ease-out-soft);
+}
+.wp-alert-tile:hover {
+  border-color: var(--hairline-strong);
+  box-shadow: var(--shadow-raised-sm);
+}
+
+/* service row */
+.wp-service-row {
+  border-radius: var(--radius-tile);
+  transition: border-color 240ms var(--ease-out-soft),
+    box-shadow 240ms var(--ease-out-soft);
+}
+.wp-service-row.is-pinned {
+  border-color: color-mix(in oklab, var(--c-live) 45%, var(--hairline));
+  box-shadow: var(--shadow-raised-sm),
+    inset 0 0 0 1px color-mix(in oklab, var(--c-live) 20%, transparent);
+}
+
+/* ------------------------------------------------------------------ *
+ * Scroll progress rail (the one non-neutral accent on the chrome)
+ *
+ *   Sticky, not fixed: `fixed` pins to the *window* viewport, so inside a
+ *   docked Canvas pane the rail would sit at the window's top edge — over
+ *   the host chrome, and measuring the wrong scroll surface. `sticky` pins
+ *   to the top of the nearest scrolling ancestor, which is the pane itself.
+ * ------------------------------------------------------------------ */
+.wp-progress-rail {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  display: block;
+  height: 2px;
+  width: 100%;
+  transform-origin: left;
+  background: linear-gradient(90deg, var(--c-live), var(--c-ok));
+}
+
+/* ------------------------------------------------------------------ *
+ * Header rows — the wordmark row and the segmented tab row share one sticky
+ * chrome element, so the tabs stay pinned without a height calculation.
+ * ------------------------------------------------------------------ */
+.wp-header-tabs {
+  border-top: 1px solid var(--hairline);
+}
+/* the rail scrolls horizontally when the segments do not fit the pane */
+.wp-tab-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+/* ------------------------------------------------------------------ *
+ * Onboarding / unauthorized block (PulseApp) — editorial, not alarming
+ * ------------------------------------------------------------------ */
+.wp-onboarding {
+  border-radius: var(--radius-bento);
+  border: 1px solid var(--hairline);
+  border-top-color: var(--hairline-strong);
+  background: var(--surface);
+  backdrop-filter: blur(14px) saturate(1.12);
+  -webkit-backdrop-filter: blur(14px) saturate(1.12);
+  box-shadow: var(--shadow-raised);
+}
+.wp-onboarding.is-unauthorized {
+  border-color: color-mix(in oklab, var(--c-warn) 40%, var(--hairline));
+}

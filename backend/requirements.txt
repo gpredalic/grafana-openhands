@@ -1,0 +1,12 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+psutil>=5.9
+aiosqlite>=0.20
+websockets>=12.0
+httpx>=0.27
+# SNMP tier (snmp-mode nodes). Pure-Python wheel + pyasn1, no compiler and no
+# apt package, which matters because this stack deploys rootless: the
+# alternative (the net-snmp CLI) needs `apt install snmp` as root. The collector
+# uses whichever is available and reports reason=tool_missing when neither is,
+# so an install without pysnmp still works via the CLI.
+pysnmp>=6.2

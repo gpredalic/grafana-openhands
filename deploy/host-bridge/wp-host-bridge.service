@@ -1,0 +1,51 @@
+# Workstation Pulse host bridge — systemd USER unit.
+#
+# Runs on the machine that owns the LAN (the Incus host), not inside the
+# collector container. It publishes one HTTPS/WSS port on the LAN and relays TLS
+# bytes to the container's proxy; the collector itself stays on 127.0.0.1:8090.
+#
+# All settings come from ~/.config/workstation-pulse/bridge.env:
+#   WP_BRIDGE_LISTEN=0.0.0.0:8543
+#   WP_BRIDGE_UPSTREAM=<collector-container-ip>:8543
+#   WP_BRIDGE_ALLOW=<lan-cidr>
+#   WP_BRIDGE_STATUS_FILE=~/.local/share/workstation-pulse/bridge-status.json
+# Re-running install-host-bridge.sh is all it takes to move the bridge after a
+# container restart — the unit never needs editing.
+#
+# Manual install:
+#   mkdir -p ~/.config/systemd/user
+#   cp deploy/host-bridge/wp-host-bridge.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now wp-host-bridge
+#   loginctl enable-linger "$USER"      # start at boot, no login needed
+
+[Unit]
+Description=Workstation Pulse host bridge (LAN HTTPS/WSS -> collector container proxy)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-%h/.config/workstation-pulse/bridge.env
+ExecStart=/usr/bin/env python3 %h/.local/share/workstation-pulse/bridge/wp-host-bridge.py
+
+# If the container's address changes, restarting re-reads bridge.env. A browser
+# reconnects by itself, so the outage is one frame, not a broken dashboard.
+Restart=always
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+
+# SIGTERM is honoured promptly: the accept loop and the status thread both
+# observe the stop event. (A re-arming threading.Timer used to keep the process
+# alive past SIGTERM, so systemd escalated to SIGKILL and an orphan kept
+# overwriting the successor's counters file.)
+KillSignal=SIGTERM
+TimeoutStopSec=10
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=wp-host-bridge
+
+[Install]
+WantedBy=default.target

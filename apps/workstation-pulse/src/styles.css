@@ -1,0 +1,418 @@
+/* Agent Canvas App stylesheet.
+ *
+ * Compiled by Tailwind v4 into the single extension.js (imported ?inline and
+ * injected per mount). Two host-safety rules:
+ *   1. no preflight: global element resets would leak into Canvas chrome, so
+ *      the theme + utilities layers are imported directly and an equivalent
+ *      reset lives under .wp-root;
+ *   2. every selector is scoped under .wp-app/.wp-root.
+ */
+
+@import url("https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400;0,600;0,700;0,800;0,900&display=swap");
+
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+/* Design tokens + neumorphic vocabulary: same files the standalone SPA uses. */
+@import "./shared/styles/tokens.css";
+@import "./shared/styles/components.css";
+
+@theme {
+  --font-sans: "Nunito", ui-rounded, "Segoe UI", sans-serif;
+  --radius-bento: 26px;
+  --radius-bento-lg: 28px;
+  --radius-bento-sm: 22px;
+  --radius-tile: 18px;
+  --radius-track: 999px;
+  --shadow-surface: var(--shadow-raised);
+  --shadow-surface-sm: var(--shadow-raised-sm);
+  --shadow-inset: var(--shadow-inset);
+  --shadow-inset-sm: var(--shadow-inset-sm);
+  --shadow-press: var(--shadow-press);
+}
+
+/* Scoped reset + shell surface (replaces the SPA's unscoped @layer base). */
+@layer base {
+  .wp-app,
+  .wp-app *,
+  .wp-app *::before,
+  .wp-app *::after {
+    box-sizing: border-box;
+    border-width: 0;
+    border-style: solid;
+    border-color: var(--hairline);
+  }
+
+  .wp-app {
+    margin: 0;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wp-root {
+    display: block;
+    min-height: 100%;
+    background:
+      radial-gradient(1200px 700px at 12% -8%, var(--bg-grad-a), transparent 60%),
+      radial-gradient(1100px 800px at 92% 4%, var(--bg-grad-b), transparent 55%),
+      var(--bg);
+    color: var(--ink);
+    font-family: var(--font-display);
+    font-weight: 600;
+    border-radius: var(--radius-bento-lg);
+    transition:
+      background 420ms var(--ease-out-soft),
+      color 320ms var(--ease-out-soft);
+  }
+
+  .wp-root h1,
+  .wp-root h2,
+  .wp-root h3,
+  .wp-root h4 {
+    font-size: inherit;
+    font-weight: 800;
+    letter-spacing: -0.022em;
+  }
+
+  .wp-root .num,
+  .wp-root .tnum {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1, "lnum" 1;
+  }
+
+  .wp-root button,
+  .wp-root input,
+  .wp-root select,
+  .wp-root textarea {
+    font: inherit;
+    color: inherit;
+    background: transparent;
+  }
+
+  .wp-root button {
+    cursor: pointer;
+  }
+
+  .wp-root :focus-visible {
+    outline: 2px solid color-mix(in oklab, var(--c-live) 70%, transparent);
+    outline-offset: 2px;
+  }
+
+  .wp-root ::selection {
+    background: color-mix(in oklab, var(--c-live) 38%, transparent);
+  }
+
+  .wp-root ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  .wp-root ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .wp-root ::-webkit-scrollbar-thumb {
+    background: var(--surface-hi);
+    border-radius: 999px;
+  }
+}
+
+/* App-only chrome (connection ribbon + nested-route strip). */
+.wp-ribbon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.65rem 1.25rem;
+  border-bottom: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--surface) 72%, transparent);
+  border-radius: var(--radius-bento-lg) var(--radius-bento-lg) 0 0;
+}
+
+.wp-probe-error {
+  color: var(--c-crit);
+  font-weight: 700;
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+/* Live view: the collector answered, the registry is empty — a gap, not a fault. */
+.wp-empty-note {
+  color: var(--ink-2);
+  font-weight: 700;
+  font-size: 0.74rem;
+  line-height: 1.5;
+  padding: 0.6rem 0.85rem;
+  border-radius: var(--radius-tile);
+  background: var(--track);
+  box-shadow: var(--shadow-inset-sm);
+}
+
+/* ---- Onboarding: setup / status / troubleshooting ----
+   The bento tracks collapse to one column by their own width, so a Canvas pane
+   docked at ~340px inside a wide window lays out narrow even though the
+   viewport is wide (measured, not viewport-driven). */
+.wp-connect {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  width: 100%;
+  max-width: 1060px;
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem 3rem;
+}
+
+.wp-connect-head {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.9rem 1.1rem;
+  border-radius: var(--radius-bento);
+  background: color-mix(in oklab, var(--surface) 70%, transparent);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-raised-sm);
+}
+
+.wp-connect-title {
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+}
+
+.wp-theme-toggle {
+  margin-left: auto;
+}
+
+.wp-connect-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  gap: 0.9rem;
+  align-items: start;
+}
+
+.wp-connect-card {
+  padding: 1.1rem 1.2rem 1.25rem;
+}
+
+.wp-section-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.wp-section-step {
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--ink-3);
+  padding: 0.2rem 0.45rem;
+  border-radius: 999px;
+  background: var(--track);
+  box-shadow: var(--shadow-inset-sm);
+}
+
+.wp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.wp-actions .neu-btn {
+  flex: 1 1 auto;
+  justify-content: center;
+  min-width: 6.5rem;
+}
+
+.wp-status-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-top: 0.9rem;
+}
+
+.wp-status-row {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
+.wp-status-row dd {
+  margin: 0;
+}
+
+.wp-status-notes {
+  margin-top: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.wp-status-notes li {
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--ink-2);
+  padding-left: 0.75rem;
+  position: relative;
+}
+
+.wp-status-notes li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.45rem;
+  width: 0.3rem;
+  height: 0.3rem;
+  border-radius: 999px;
+  background: var(--c-idle);
+}
+
+.wp-details {
+  margin-top: 0.75rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--ink-3);
+}
+
+.wp-details summary,
+.wp-help-item summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.wp-details summary::-webkit-details-marker,
+.wp-help-item summary::-webkit-details-marker {
+  display: none;
+}
+
+.wp-details summary svg,
+.wp-help-item summary svg {
+  transition: transform 180ms var(--ease-out-soft);
+}
+
+.wp-details[open] summary svg,
+.wp-help-item[open] summary svg {
+  transform: rotate(180deg);
+}
+
+.wp-scan-list {
+  margin-top: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.wp-scan-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--ink-3);
+  padding: 0.3rem 0.5rem;
+  border-radius: 10px;
+  background: var(--track);
+}
+
+.wp-next-step {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-top: 0.9rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: var(--radius-tile);
+  background: color-mix(in oklab, var(--track) 88%, var(--surface-lo));
+  box-shadow: var(--shadow-inset-sm);
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.wp-connect-help {
+  padding: 1rem 1.15rem 1.15rem;
+}
+
+.wp-help-grid {
+  margin-top: 0.8rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 0.45rem;
+}
+
+.wp-help-item {
+  border-radius: var(--radius-tile);
+  background: var(--track);
+  padding: 0.55rem 0.7rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+
+/* The entry the current measurement implicates: marked, still collapsed. */
+.wp-help-item.is-relevant {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-warn) 55%, transparent);
+}
+
+.wp-help-item.is-relevant summary {
+  color: var(--c-warn);
+}
+
+.wp-help-item summary span:last-child {
+  letter-spacing: -0.01em;
+}
+
+.wp-help-body {
+  margin-top: 0.5rem;
+  padding-left: 1.15rem;
+  line-height: 1.55;
+}
+
+.wp-help-body p {
+  color: var(--ink-2);
+}
+
+.wp-help-body pre {
+  margin: 0;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 0.68rem;
+  line-height: 1.6;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.wp-scan-candidates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.15rem;
+}
+
+.wp-scan-candidates li {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 0.66rem;
+  padding: 0.15rem 0.4rem;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--surface) 70%, transparent);
+  border: 1px solid var(--hairline);
+}
+
+@media (max-width: 720px) {
+  .wp-connect {
+    padding: 1rem 0.75rem 2rem;
+  }
+  .wp-connect-head {
+    flex-wrap: wrap;
+  }
+  .wp-status-row {
+    grid-template-columns: 1fr;
+    gap: 0.1rem;
+  }
+}

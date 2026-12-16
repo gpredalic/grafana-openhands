@@ -1,0 +1,281 @@
+# Workstation Pulse — local HTTPS reverse proxy (Caddy).
+#
+# TLS is terminated here; the collector stays on 127.0.0.1:8090 and is never
+# reachable from the network directly. `tls internal` makes Caddy its own local
+# CA, so no cert issuance / no DNS challenge is needed for a workstation.
+#
+# Two ways to run this, same file:
+#
+#   SYSTEM (root):     sudo ./deploy/install.sh
+#     -> /etc/caddy/workstation-pulse.caddyfile, the distro `caddy` unit,
+#        logs under /var/log/caddy, CA exported to /etc/ssl/certs.
+#
+#   ROOTLESS (unpriv): ./deploy/install-user.sh
+#     -> ~/.config/workstation-pulse/Caddyfile, driven by a *user* unit
+#        (systemctl --user) or a nohup fallback; config, logs, Caddy state and
+#        its local CA all live under $HOME. Nothing in /etc or /var is written.
+#        Port 8443 is unprivileged, so no CAP_NET_BIND_SERVICE is needed.
+#
+# The access-log path is the only thing that differs, and it is a Caddyfile env
+# placeholder: {$WP_ACCESS_LOG:...}. The system install leaves it unset and gets
+# the /var/log default; the rootless install exports WP_ACCESS_LOG pointing under
+# $HOME. Nothing else is templated, so the two installs cannot drift on routing,
+# headers, or credential scrubbing.
+#
+# Manual system install, if you prefer:
+#   sudo cp deploy/reverse-proxy/Caddyfile /etc/caddy/workstation-pulse.caddyfile
+#   printf 'import /etc/caddy/workstation-pulse.caddyfile\n' | sudo tee -a /etc/caddy/Caddyfile
+#   sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+#   sudo caddy trust          # put the local CA in the system / browser trust store
+#
+# Then open https://localhost:8443, or paste https://<this-host>:8443 into the
+# Agent Canvas App's collector-origin field (https page -> https origin -> wss).
+#
+# Reaching it from another machine (a LAN address, not localhost):
+#   WP_LAN_IP=<the address you will paste into the browser>
+# That adds an IP-literal site address, so Caddy mints a certificate whose SAN is
+# that IP (measured on Caddy 2.9.1: it happily issues `IP Address:<lan-ip>`
+# for an address it does not even own). It also sets `default_sni`, which is the
+# part that actually makes a pasted IP work: per RFC 6066 a client must not send
+# SNI when the URL host is an IP literal, so the handshake arrives with no server
+# name at all. Without default_sni Caddy has nothing to select on and the
+# handshake fails -- which is why the symptom is "https://name:port works, the IP
+# does not". Measured: with the pair below, a no-SNI ClientHello is served the IP
+# certificate and verifies clean against the same local CA.
+{
+	# Do not fight an existing global Caddyfile over the admin endpoint.
+	admin off
+
+	# Automatic HTTP->HTTPS redirects: OFF. This is the one setting that decides
+	# whether a rootless install can start at all.
+	#
+	# Every site below is published on an explicit high port, but Caddy's automatic
+	# HTTPS still adds a redirect server on **port 80** for the host names it
+	# manages. Under a user manager (deploy/user/*.service, an ordinary uid) that
+	# bind fails: Ubuntu 24.04 keeps net.ipv4.ip_unprivileged_port_start at the
+	# default 1024, so the unit dies with
+	#   "http_servers srv0 :80" ... "bind: permission denied"
+	# and Restart=always flaps it. Measured here on Caddy 2.6.2 with the config as
+	# it was: the process logs "enabling automatic HTTP->HTTPS redirects" and a :80
+	# listener appears in /proc/net/tcp6 (`:0050`) — this sandbox only escapes the
+	# EACCES because its sysctl is 0, so the *attempt* is the reproduced half.
+	#
+	# `disable_redirects` keeps TLS, the local CA and every https/wss route exactly
+	# as they are; it removes only the port-80 listener. Both releases exercised here
+	# (2.6.2 and 2.9.1) accept it and adapt it to
+	# apps.http.servers.<name>.automatic_https.disable_redirects = true, which is
+	# what deploy/lib/caddy-compat.sh asserts before the proxy starts.
+	# `auto_https off` is deliberately NOT used: it would also stop the local CA
+	# issuing the certificates this stack depends on.
+	#
+	# A *system* install (root, distro caddy.service, which carries
+	# CAP_NET_BIND_SERVICE) may want the redirects back. Do not just delete this
+	# line: deploy/lib/caddy-compat.sh refuses to start a proxy whose config would
+	# bind :80, so say so explicitly with WP_ALLOW_PORT80_REDIRECTS=1 when running
+	# the installer. Nothing in this project depends on port 80.
+	auto_https disable_redirects
+
+	# The default logger. It is the one that receives the access record of any
+	# request that matches *no* site — a Host header this proxy does not serve —
+	# and Caddy writes those to the process log (stderr/journal) with the full
+	# request header map. The site block's `log` below only configures its own
+	# named logger, so without this block an `X-Node-Token` value that never
+	# reaches the collector still lands in the journal in clear. Measured on
+	# Caddy 2.9.1: dialling this proxy with Host: 127.0.0.2:8543 put the raw
+	# token in the process log; with the filter below the same record logs
+	# `msg:"NOP"` with no headers at all. Same scrubbing as the access log, and
+	# it stays on stderr so `journalctl -u caddy` still shows routing failures.
+	#
+	# The `fields { … }` wrapper and the explicit `wrap json` are what make this
+	# block portable to a distro-package Caddy. Measured against the real binaries
+	# (2.9.1 and Debian/Ubuntu's 2.6.2): the flat shorthand form (`request>headers
+	# delete` directly under `format filter`) is rejected by 2.6.2 at parse time —
+	# "unrecognized subdirective request>headers" — because upstream only added
+	# that shorthand in 2.8, and without `wrap json` 2.6.2 fails later, at
+	# provision time: `missing "wrap" (must specify an underlying encoder)`. Both
+	# forms adapt to byte-identical logging JSON on the two versions. deploy/lib/
+	# caddy-compat.sh asserts the scrubbing on the adapted config before any proxy
+	# starts, so a release that could not honour it fails loudly instead of
+	# running unscrubbed.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				request>uri query {
+					delete token
+				}
+			}
+		}
+	}
+
+	# Serve the LAN-IP certificate when the ClientHello carries no SNI. The
+	# default keeps this file valid when WP_LAN_IP is unset (a localhost-only
+	# install): the fallback is then the loopback address, already a site above.
+	# NB: an *empty* WP_LAN_IP breaks parsing of this line, so installers must
+	# leave the variable unset rather than exporting `WP_LAN_IP=`.
+	default_sni {$WP_LAN_IP:127.0.0.1}
+}
+
+localhost:8443, 127.0.0.1:8443, {$WP_LAN_IP:127.0.0.1}:8443 {
+	tls internal
+
+	encode gzip zstd
+
+	# One upstream for the SPA, the REST API and /ws/telemetry, so the browser
+	# sees a single https origin: no CORS preflight at all for the standalone
+	# dashboard, and no mixed-content block from a secure Canvas page.
+	# reverse_proxy performs the WebSocket upgrade (wss <-> ws) on its own; the
+	# explicit passthrough keeps the handshake honest for any client.
+	@ws header Upgrade websocket
+	handle @ws {
+		reverse_proxy 127.0.0.1:8090 {
+			header_up Connection "upgrade"
+			header_up Upgrade "websocket"
+			header_up X-Forwarded-Proto https
+			header_up X-Real-IP {remote_host}
+			# a live 1.5 s stream is long-lived by design: never buffer it
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:8090 {
+			header_up X-Forwarded-Proto https
+			header_up X-Real-IP {remote_host}
+			# X-Node-Token (host-agent bearer) passes through untouched; the
+			# nginx variant has to allow it explicitly (see nginx.conf).
+		}
+	}
+
+	# CORS + Private Network Access. `set` rather than `append` is deliberate:
+	# two Access-Control-Allow-Origin values make the browser reject the response.
+	# Chrome additionally needs Access-Control-Allow-Private-Network: true on the
+	# preflight before a secure/remote page may reach a loopback service, so it is
+	# re-asserted here: a proxy swap or an upstream that drops it cannot break the
+	# dashboard.
+	# CORS + Private Network Access. Bare `field "value"` pairs inside the header
+	# block *overwrite* the upstream value: `set X Y` inside a block is parsed as a
+	# header named "set" and silently ignored, and the shorthand `header Field v`
+	# form *adds* a second Access-Control-Allow-Origin, which makes browsers reject
+	# the response. Overwriting is what we want: Chrome needs
+	# Access-Control-Allow-Private-Network: true on the preflight before a secure
+	# page may talk to a loopback service, and these headers must survive the proxy
+	# even if the upstream changes.
+	header {
+		Access-Control-Allow-Origin "*"
+		Access-Control-Allow-Private-Network "true"
+		Access-Control-Allow-Methods "GET, POST, PATCH, DELETE, OPTIONS"
+		Access-Control-Allow-Headers "Content-Type, X-Node-Token"
+		Access-Control-Expose-Headers "Content-Length"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		defer
+	}
+
+	# Credential scrubbing in the access log. Host agents authenticate with the
+	# X-Node-Token bearer header; Caddy's access encoder dumps the whole request
+	# header map by default and only auto-redacts Cookie/Authorization, so a custom
+	# auth header would be written in clear. A log file that other local accounts can
+	# read (or that gets shipped to a log aggregator) would then hand out credentials
+	# that allow injecting telemetry and pulling BMC passwords from /api/agent/config.
+	# Headers are therefore dropped entirely; keep `request>headers>X-Node-Token delete`
+	# if you specifically need the rest of the header map for debugging.
+	# The legacy `?token=` query param is stripped from the logged URI, so agents set
+	# up the old way keep working without leaking. (`query hash` is the tempting
+	# choice, but in 2.9.1 it hashes an empty value and logs a constant
+	# `token=e3b0c442` — a placeholder that implies a correlation which is not there.)
+	log {
+		# WP_ACCESS_LOG lets the rootless install redirect this under $HOME;
+		# the default keeps the system install on /var/log/caddy.
+		# `mode` needs Caddy >= 2.8: 2.6.2's FileWriter has no such subdirective and
+		# drops the block silently, leaving the file at the process umask. The units set
+		# UMask=0077 and stack-user.sh sets umask 077, so it stays owner-only either way.
+		output file {$WP_ACCESS_LOG:/var/log/caddy/workstation-pulse.access.log} {
+			mode 0640
+		}
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				request>uri query {
+					delete token
+				}
+			}
+		}
+	}
+}
+
+# ---------------------------------------------------------------------------
+# Plain-HTTP LAN listener (no TLS).
+#
+# Same routing as the HTTPS site above, but without TLS, so a browser on the LAN
+# can dial http://<lan-ip>:8544 and reach the collector's REST API, telemetry
+# socket AND the dashboard SPA WITHOUT importing the local CA. The dashboard UI
+# is served by the collector itself (the same reverse_proxy target as the HTTPS
+# site), so this site serves the full application: the SPA, /api/* (REST + the
+# GET /api/health probe) and /ws/* (the /ws/telemetry WebSocket). The user
+# explicitly wants CA-free browsers to open http://<lan-ip>:8544 and see the
+# full dashboard, so the catch-all below is the whole site, not a scoped /api/*
+# handler.
+#
+# The port is an env placeholder (WP_HTTP_PORT) whose default matches the baked
+# bundle origin (8544), so the config is self-sufficient even when the proxy does
+# not set WP_HTTP_PORT. It is deliberately NOT a literal port number: the
+# installer rewrites the listen port throughout the file when a non-default
+# --proxy-port is given, so a literal here would be a sed hazard; an env
+# placeholder also keeps the HTTP port documented and persistent in stack.env,
+# exactly like the {$WP_LAN_IP:...} and {$WP_ACCESS_LOG:...} placeholders.
+# NB: an *empty* WP_HTTP_PORT breaks parsing of this line, so installers must
+# leave the variable unset rather than exporting `WP_HTTP_PORT=`.
+http://{$WP_LAN_IP:127.0.0.1}:{$WP_HTTP_PORT:8544} {
+	encode gzip zstd
+
+	# WebSocket upgrade, matched on the Upgrade header (same matcher as the HTTPS
+	# site) so the telemetry socket upgrades cleanly. The catch-all handler below
+	# serves everything else — the SPA, /api/* and any other path — so a plain GET
+	# to http://<lan-ip>:8544 opens the dashboard rather than 404ing.
+	@ws header Upgrade websocket
+	handle @ws {
+		reverse_proxy 127.0.0.1:8090 {
+			header_up Connection "upgrade"
+			header_up Upgrade "websocket"
+			header_up X-Forwarded-Proto http
+			header_up X-Real-IP {remote_host}
+			# a live 1.5 s stream is long-lived by design: never buffer it
+			flush_interval -1
+		}
+	}
+
+	# Full catch-all, mirroring the HTTPS site's `handle { ... }`: the cleartext
+	# listener serves the whole dashboard (SPA + REST + WS) from the same collector
+	# target, so CA-free browsers open http://<lan-ip>:8544 and see the app.
+	handle {
+		reverse_proxy 127.0.0.1:8090 {
+			header_up X-Forwarded-Proto http
+			header_up X-Real-IP {remote_host}
+			# X-Node-Token (host-agent bearer) passes through untouched.
+		}
+	}
+
+	# CORS + Private Network Access, asserted at the proxy so a change upstream
+	# cannot break the dashboard. Bare `field "value"` pairs inside the header
+	# block *overwrite* the upstream value (see the HTTPS site above for why
+	# `set` and the shorthand `header Field v` forms are wrong here). Chrome
+	# needs Access-Control-Allow-Private-Network: true on the preflight before
+	# a page may talk to a loopback/lan service.
+	# This site has no `log` directive, so its access records go to the global
+	# default logger above, which already deletes the request header map (the
+	# same scrubbing as the HTTPS site) — a cleartext listener must not leak
+	# X-Node-Token into any log.
+	header {
+		Access-Control-Allow-Origin "*"
+		Access-Control-Allow-Private-Network "true"
+		Access-Control-Allow-Methods "GET, POST, PATCH, DELETE, OPTIONS"
+		Access-Control-Allow-Headers "Content-Type, X-Node-Token"
+		Access-Control-Expose-Headers "Content-Length"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		defer
+	}
+}

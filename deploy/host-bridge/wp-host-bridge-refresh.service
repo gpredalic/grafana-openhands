@@ -1,0 +1,20 @@
+# systemd service for the bridge address refresher
+#
+# This is a oneshot service triggered by wp-host-bridge-refresh.timer.
+# It checks if the Incus container's address changed, rewrites bridge.env if so,
+# and restarts the bridge only when the address actually moved.
+#
+# install-host-bridge.sh renders the placeholders @BRIDGE_DIR@, @CONTAINER@,
+# @PROXY_PORT@ and installs it into ~/.config/systemd/user/.
+
+[Unit]
+Description=Workstation Pulse host bridge: keep the upstream pointed at the container's current address
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash @BRIDGE_DIR@/wp-host-bridge-refresh.sh
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=wp-host-bridge-refresh
