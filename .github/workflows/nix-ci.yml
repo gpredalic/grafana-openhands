@@ -40,20 +40,22 @@ jobs:
           # a SHA-1 repo, so fetching from the SHA-256 remote is refused with
           # "mismatched algorithms". Init explicitly as SHA-256.
           git init --object-format=sha256 -q
-          # Mirror the official actions/checkout@v4 auth EXACTLY (src/git-auth-helper.ts
-          # + src/git-command-manager.ts):
-          #   1. NO credentials in the remote URL. GitHub rejects a token in the URL
-          #      password field ("Password authentication is not supported").
-          #   2. The token is sent via the http.<origin>.extraheader Authorization
-          #      header with username "x-access-token" (the only accepted git token
-          #      username).
-          #   3. GIT_TERMINAL_PROMPT=0 + GCM_INTERACTIVE=Never disable git's credential
-          #      prompting so the runner's credential helper returns empty credentials
-          #      without prompting; git then sends only the extraheader -> authenticates.
-          GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=Never AUTH=$(echo -n "x-access-token:${GITHUB_TOKEN}" | base64 -w0)
+          # Auth: the runner's git consults a credential helper and prompts for a
+          # username even with GIT_TERMINAL_PROMPT=0, which fails the fetch with
+          # "could not read Username ... terminal prompts disabled". The fix is to
+          # point GIT_CONFIG_GLOBAL at a file that sets core.credentialHelper=none,
+          # so git never consults any helper and never prompts; the token then rides
+          # solely in the http.<origin>.extraheader Authorization header (username
+          # "x-access-token", the only accepted git token username). No credentials
+          # go in the remote URL — GitHub rejects a token in the URL password field.
+          # (printf, not a heredoc: the YAML run block indents every line, and a
+          # heredoc terminator must sit at column 0, so a heredoc would break here.)
+          printf '[core]\n\tcredentialHelper = none\n' > /tmp/ci-gitconfig
+          export GIT_CONFIG_GLOBAL=/tmp/ci-gitconfig
+          AUTH=$(echo -n "x-access-token:${GITHUB_TOKEN}" | base64 -w0)
           git remote add origin https://github.com/${GITHUB_REPOSITORY}
           git config --local http.https://github.com/.extraheader "AUTHORIZATION: basic $AUTH"
-          GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=Never git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +${GITHUB_REF}:refs/checkout
+          GIT_TERMINAL_PROMPT=0 git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +${GITHUB_REF}:refs/checkout
           git checkout --force refs/checkout
       - uses: DeterminateSystems/nix-installer-action@main
       - uses: DeterminateSystems/magic-nix-cache-action@main
@@ -69,10 +71,16 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
           git init --object-format=sha256 -q
-          GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=Never AUTH=$(echo -n "x-access-token:${GITHUB_TOKEN}" | base64 -w0)
+          # See the nix-check job for the full rationale: GIT_CONFIG_GLOBAL with
+          # core.credentialHelper=none stops the runner's git from consulting a
+          # credential helper and prompting; the token rides in the extraheader.
+          # printf (not a heredoc) because the YAML run block indents every line.
+          printf '[core]\n\tcredentialHelper = none\n' > /tmp/ci-gitconfig
+          export GIT_CONFIG_GLOBAL=/tmp/ci-gitconfig
+          AUTH=$(echo -n "x-access-token:${GITHUB_TOKEN}" | base64 -w0)
           git remote add origin https://github.com/${GITHUB_REPOSITORY}
           git config --local http.https://github.com/.extraheader "AUTHORIZATION: basic $AUTH"
-          GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=Never git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +${GITHUB_REF}:refs/checkout
+          GIT_TERMINAL_PROMPT=0 git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +${GITHUB_REF}:refs/checkout
           git checkout --force refs/checkout
       - uses: DeterminateSystems/nix-installer-action@main
       - uses: DeterminateSystems/magic-nix-cache-action@main
