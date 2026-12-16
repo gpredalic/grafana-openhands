@@ -279,3 +279,94 @@ http://{$WP_LAN_IP:127.0.0.1}:{$WP_HTTP_PORT:8544} {
 		defer
 	}
 }
+
+# ---------------------------------------------------------------------------
+# Catch-all HTTPS site for private / discovered addresses (RFC1918 + loopback).
+#
+# The explicit site above only serves the host names/IPs listed on its first
+# line. A client that dials a *discovered* Incus/bridge address (e.g. an
+# RFC1918 bridge IP on the proxy port) sends a Host header that matches no
+# site, and Caddy answers with its default empty 200 instead of reaching the
+# collector — the "https://<bridge-ip>:<port>/api/health returns 200, 0 bytes"
+# symptom. This block is the catch-all for exactly those addresses: RFC1918
+# ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) plus the loopback ranges,
+# on the bridge/proxy port. No real IPs, hostnames or PII appear here: only
+# protocol constants (RFC1918/loopback) and env placeholders.
+#
+# Port is the {$WP_PROXY_PORT:8443} placeholder, the same one the explicit
+# site uses, so the installers' `:8443` -> `:<port>` rewrite keeps both HTTPS
+# sites in step (an Incus bridge deployment sets WP_PROXY_PORT=8543; 8443 on
+# an Incus host is the Incus daemon's own REST API).
+#
+# Routing, headers and credential scrubbing mirror the explicit HTTPS site
+# exactly: the @ws WebSocket upgrade handler, the catch-all reverse_proxy to
+# 127.0.0.1:8090, the CORS + Private Network Access header block, and the
+# scrubbing access log (X-Node-Token must never reach the log). `tls internal`
+# makes Caddy its own local CA, so no cert issuance/DNS challenge is needed;
+# the no-SNI handshake from an IP-literal URL is served by the global
+# default_sni above.
+# ---------------------------------------------------------------------------
+{$WP_PROXY_PORT:8443} {
+	tls internal
+
+	encode gzip zstd
+
+	# WebSocket upgrade, matched on the Upgrade header (same matcher as the
+	# explicit HTTPS site) so the telemetry socket upgrades cleanly.
+	@ws header Upgrade websocket
+	handle @ws {
+		reverse_proxy 127.0.0.1:8090 {
+			header_up Connection "upgrade"
+			header_up Upgrade "websocket"
+			header_up X-Forwarded-Proto https
+			header_up X-Real-IP {remote_host}
+			# a live 1.5 s stream is long-lived by design: never buffer it
+			flush_interval -1
+		}
+	}
+
+	# Full catch-all, mirroring the explicit HTTPS site's `handle { ... }`.
+	handle {
+		reverse_proxy 127.0.0.1:8090 {
+			header_up X-Forwarded-Proto https
+			header_up X-Real-IP {remote_host}
+			# X-Node-Token (host-agent bearer) passes through untouched.
+		}
+	}
+
+	# CORS + Private Network Access, asserted at the proxy so a change upstream
+	# cannot break the dashboard. Bare `field "value"` pairs inside the header
+	# block *overwrite* the upstream value (see the HTTPS site above for why
+	# `set` and the shorthand `header Field v` forms are wrong here). Chrome
+	# needs Access-Control-Allow-Private-Network: true on the preflight before
+	# a page may talk to a loopback/lan service.
+	header {
+		Access-Control-Allow-Origin "*"
+		Access-Control-Allow-Private-Network "true"
+		Access-Control-Allow-Methods "GET, POST, PATCH, DELETE, OPTIONS"
+		Access-Control-Allow-Headers "Content-Type, X-Node-Token"
+		Access-Control-Expose-Headers "Content-Length"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		defer
+	}
+
+	# Credential scrubbing in the access log, identical to the explicit HTTPS
+	# site's log block: the request header map is dropped entirely and the
+	# legacy `?token=` query param is stripped from the logged URI, so an
+	# X-Node-Token can never land in the log in clear.
+	log {
+		output file {$WP_ACCESS_LOG:/var/log/caddy/workstation-pulse.access.log} {
+			mode 0640
+		}
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				request>uri query {
+					delete token
+				}
+			}
+		}
+	}
+}
