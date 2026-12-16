@@ -40,31 +40,26 @@ jobs:
           # a SHA-1 repo, so fetching from the SHA-256 remote is refused with
           # "mismatched algorithms". Init explicitly as SHA-256.
           git init --object-format=sha256 -q
-          # Auth: the ubuntu-latest runner ships a SYSTEM-level git config
-          # (/etc/gitconfig) that sets credential.helper, and git consults it even
-          # with GIT_TERMINAL_PROMPT=0 — so the fetch fails with "could not read
-          # Username ... terminal prompts disabled". GIT_CONFIG_GLOBAL only
-          # overrides the *global* (user) config, NOT the system config, so it is
-          # not enough on its own. The bulletproof fix is to neutralize every
-          # config layer so NO credential helper is configured at all, then let
-          # the token ride solely in the Authorization header:
-          #   GIT_CONFIG_NOSYSTEM=1      -> ignore /etc/gitconfig (system)
-          #   GIT_CONFIG_GLOBAL=/dev/null -> ignore the user global config
-          #   -c http.<origin>.extraheader=... -> token rides in the Authorization
-          #       header (username "x-access-token", the only accepted git token
-          #       username). No credentials in the remote URL — GitHub rejects a
-          #       token in the URL password field.
-          # NOTE: do NOT add "-c credential.helper=none" — git treats "none" as a
-          # helper PROGRAM name and tries to exec "git credential-none", which does
-          # not exist ("git: 'credential-none' is not a git command"). With no
-          # helper configured anywhere, git sends only the extraheader and never
-          # prompts, so no helper entry is needed at all.
+          # Auth: the ubuntu-latest runner pre-installs Git Credential Manager
+          # (GCM) as a credential helper, and it is consulted even with
+          # GIT_TERMINAL_PROMPT=0 — when it returns no stored credential git falls
+          # back to prompting, which fails with "could not read Username ...
+          # terminal prompts disabled". Neutralizing the config layers
+          # (GIT_CONFIG_NOSYSTEM / GIT_CONFIG_GLOBAL) is not enough because GCM can
+          # also be wired in via the GIT_CONFIG_COUNT/GIT_CONFIG_KEY_* environment
+          # variables. The bulletproof fix is to supply the credential DIRECTLY with
+          # an inline credential helper passed via -c (command-line config, highest
+          # precedence): git calls it, it echoes the username + token, and no prompt
+          # or external helper is ever consulted. We also clear GIT_CONFIG_COUNT and
+          # the config layers so no other helper interferes. No credentials go in the
+          # remote URL — GitHub rejects a token in the URL password field.
           export GIT_CONFIG_NOSYSTEM=1
           export GIT_CONFIG_GLOBAL=/dev/null
-          AUTH=$(echo -n "x-access-token:${GITHUB_TOKEN}" | base64 -w0)
+          export GIT_CONFIG_COUNT=0
+          unset GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1 || true
           git remote add origin https://github.com/${GITHUB_REPOSITORY}
           GIT_TERMINAL_PROMPT=0 git \
-            -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" \
+            -c 'credential.helper=!f() { echo "username=x-access-token"; echo "password=$GITHUB_TOKEN"; }; f' \
             -c protocol.version=2 \
             fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +${GITHUB_REF}:refs/checkout
           git checkout --force refs/checkout
@@ -82,17 +77,17 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
           git init --object-format=sha256 -q
-          # See the nix-check job for the full rationale: the runner's system-level
-          # git config sets credential.helper and prompts despite GIT_TERMINAL_PROMPT=0.
-          # Neutralize every config layer (GIT_CONFIG_NOSYSTEM + GIT_CONFIG_GLOBAL=/dev/null)
-          # so NO helper is configured, and pass the extraheader via -c. Do NOT add
-          # "-c credential.helper=none" — git would try to exec "git credential-none".
+          # See the nix-check job for the full rationale: the runner's Git Credential
+          # Manager prompts despite GIT_TERMINAL_PROMPT=0. Supply the credential
+          # directly with an inline credential helper via -c (highest precedence),
+          # and clear the config layers + GIT_CONFIG_COUNT so no other helper runs.
           export GIT_CONFIG_NOSYSTEM=1
           export GIT_CONFIG_GLOBAL=/dev/null
-          AUTH=$(echo -n "x-access-token:${GITHUB_TOKEN}" | base64 -w0)
+          export GIT_CONFIG_COUNT=0
+          unset GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1 || true
           git remote add origin https://github.com/${GITHUB_REPOSITORY}
           GIT_TERMINAL_PROMPT=0 git \
-            -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" \
+            -c 'credential.helper=!f() { echo "username=x-access-token"; echo "password=$GITHUB_TOKEN"; }; f' \
             -c protocol.version=2 \
             fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +${GITHUB_REF}:refs/checkout
           git checkout --force refs/checkout
