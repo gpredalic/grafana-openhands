@@ -180,12 +180,21 @@
     /* the element whose inline size the tiers below measure */
     /* longhand + shipped shorthand, so both names match whatever the host
        browser has implemented */
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     container-query-type: inline;
     container-type: inline;
   }
   .wp-bento {
     display: grid;
-    grid-template-columns: 1fr;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
     gap: 1.5rem;
     align-items: start;
   }
@@ -203,11 +212,20 @@
        grid cell, so its width is never content-derived and containment is
        a no-op for layout. Applied to the card surface, never to .neu/.neu-tile
        (those are inline-flex controls that shrink to their content). */
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     container-query-type: inline;
     container-type: inline;
   }
   .wp-col {
     display: grid;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     gap: 1rem;
     grid-template-columns: 1fr;
     align-items: start;
@@ -821,6 +839,7 @@
   min-width: 0;
 }
 .wp-main {
+  display: block;
   width: 100%;
   max-width: 100%;
   min-width: 0;
