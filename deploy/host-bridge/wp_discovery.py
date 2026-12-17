@@ -234,7 +234,7 @@ class BeaconQueror:
             sock.bind(("", 0))
             for iface in _local_ipv4_interfaces():
                 try:
-                    mreq = struct.pack("4sl", socket.inet_aton(BEACON_GROUP),
+                    mreq = struct.pack("4s4s", socket.inet_aton(BEACON_GROUP),
                                        socket.inet_aton(iface))
                     sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
                 except OSError:
