@@ -46,12 +46,20 @@
 
   .wp-app {
     margin: 0;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     line-height: 1.45;
     -webkit-font-smoothing: antialiased;
   }
 
   .wp-root {
     display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     min-height: 100%;
     background:
       radial-gradient(1200px 700px at 12% -8%, var(--bg-grad-a), transparent 60%),

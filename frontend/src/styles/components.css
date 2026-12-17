@@ -238,17 +238,10 @@
       grid-template-columns: repeat(3, 1fr);
     }
   }
-  /* surfaces that pair up at a readable width and only go three-up when
-     they are genuinely wide (the alert centre, the fleet strip) */
-  @container (min-width: 520px) {
-    .wp-col--2to3 {
-      grid-template-columns: repeat(2, 1fr);
-    }
-  }
-  @container (min-width: 900px) {
-    .wp-col--2to3 {
-      grid-template-columns: repeat(3, 1fr);
-    }
+  /* fleet + alert strip: auto-fit so cards expand smoothly to fill the full
+     Canvas width instead of squeezing into fixed narrow columns */
+  .wp-col--2to3 {
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   }
   /* surfaces that pair up at a readable width and go four-up when wide */
   @container (min-width: 520px) {
@@ -668,6 +661,10 @@
   text-transform: uppercase;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ------------------------------------------------------------------ *
@@ -724,6 +721,8 @@
 /* fleet tile: a selectable surface, active = recessed */
 .wp-fleet-tile {
   border-radius: var(--radius-bento);
+  min-width: 0;
+  overflow: hidden;
   transition: box-shadow 240ms var(--ease-out-soft),
     border-color 240ms var(--ease-out-soft),
     transform 240ms var(--ease-out-soft);
@@ -741,6 +740,8 @@
 /* alert row: a selectable hairline tile */
 .wp-alert-tile {
   border-radius: var(--radius-tile);
+  min-width: 0;
+  overflow: hidden;
   transition: border-color 240ms var(--ease-out-soft),
     box-shadow 240ms var(--ease-out-soft);
 }
@@ -786,6 +787,45 @@
  * ------------------------------------------------------------------ */
 .wp-header-tabs {
   border-top: 1px solid var(--hairline);
+}
+/* Layout for the top control bar + main shell (classes used in App.tsx). */
+.wp-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.wp-topbar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.wp-topbar-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.wp-topbar-windows {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.wp-header-tabs-inner {
+  min-width: 0;
+}
+.wp-main {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 1.25rem 1.25rem 3rem;
 }
 /* the rail scrolls horizontally when the segments do not fit the pane */
 .wp-tab-scroll {
