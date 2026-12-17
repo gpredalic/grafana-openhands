@@ -1,7 +1,5 @@
 # Workstation Pulse
 
-![Nix CI](https://github.com/gpredalic/grafana-openhands/actions/workflows/nix-ci.yml/badge.svg)
-
 Real-time **Workstation & Infrastructure Observability** for `my-workstation`
 and any number of additional hosts — a custom Grafana-style dashboard built as a
 Neumorphic / editorial-minimalist **bento grid**, with every number streamed live
@@ -84,7 +82,7 @@ gauges, tracks and wells.
 
 `my-workstation` is the seeded default node and is collected **in-process**
 when the backend runs on that machine. If the backend runs elsewhere (e.g. inside
-an Incus container such as `vibe-workspace`), ship the single-file agent to the
+an Incus container such as `<container-name>`), ship the single-file agent to the
 host and it feeds the same six sections:
 
 ```bash
@@ -113,19 +111,21 @@ Pick whichever direction your network allows:
 For a node reached over the network rather than loopback, use the TLS proxy in §5
 and keep the node token mandatory.
 
-Either way `vibe-workspace` and `ai-dev` show real host hardware, GPU, Incus and
-BMC data. If a poll fails but a push is fresh, the fresh push wins; if both fail
-the node is marked `STALE` with its last good values rather than going blank.
+Either way the seeded example nodes (`ai-dev`, `vibe-workspace`) show real host
+hardware, GPU, Incus and BMC data once their agents run. If a poll fails but a
+push is fresh, the fresh push wins; if both fail the node is marked `STALE` with
+its last good values rather than going blank.
 
 **What the seeded registry actually reports depends on where you run the
 collector.** Inside this sandbox it collects itself, so the default node answers
-with the container's identity (`hostname 7463757d4976`, 48 cores, no GPUs, no
-ZFS pool, `bmc: error`, `incus: unavailable`) and `ai-dev`/`vibe-workspace`
-render `unavailable` on every section, because `192.168.1.100`/`192.168.1.1`
-are not routable from here. Those are truthful states, not missing features —
-each section carries the failing command and its error text. To see real
-`my-workstation` hardware, run the collector *on* that machine (mode
-`local`), or run the agent there in `agent_push` mode pointed at your collector.
+with the container's identity (`hostname <container-id>`, 48 cores, no GPUs, no
+ZFS pool, `bmc: error`, `incus: unavailable`) and the example nodes
+(`ai-dev`/`vibe-workspace`) render `unavailable` on every section, because their
+seed addresses (`192.168.1.100`/`192.168.1.1`) are not routable from here. Those
+are truthful states, not missing features — each section carries the failing
+command and its error text. To see real `my-workstation` hardware, run the
+collector *on* that machine (mode `local`), or run the agent there in
+`agent_push` mode pointed at your collector.
 
 Pin the agent with a shared secret: **+ Add Node / BMC → host-agent → Rotate token**,
 then pass it as `WP_NODE_TOKEN=<value>` in the environment — never as `--token`,
@@ -145,13 +145,13 @@ modal's **clear stored value** button) to drop one. That matters when a BMC
 password rotates or a node is decommissioned — otherwise a stale credential keeps
 being handed to the agent.
 
-Pre-seeded registry:
+Pre-seeded registry (example nodes — generic names and addresses, not real hosts):
 
 | node | host | mode |
 | --- | --- | --- |
 | `my-workstation` | local | `local` (default node) |
-| `ai-dev` | `192.168.1.100` | `agent_poll` |
-| `vibe-workspace` | `192.168.1.1` | `agent_poll` |
+| `ai-dev` | `192.168.1.100` (example) | `agent_poll` |
+| `vibe-workspace` | `192.168.1.1` (example) | `agent_poll` |
 
 ---
 
@@ -351,7 +351,7 @@ Proven in this dev container (no root, no user manager → fallback runtime):
 `https://localhost:8543/api/health` → `200` with CA verification, `wss://…/ws/telemetry`
 upgraded with backfill for 3 nodes, token matrix `200 / 403 / 200` (valid header / bad
 token / legacy `?token=`), a rootless `--no-serve` agent accepted
-(`/api/health → agent_pushes: ["ai-dev"]`), 0 raw token values in the access log, and
+(`/api/health → agent_pushes: ["<node-id>"]`), 0 raw token values in the access log, and
 nothing created under `/etc`, `/var/log/caddy` or `/var/lib`.
 
 ### Trust the certificate on the *client*
@@ -371,11 +371,11 @@ port), and note the per-node token is not optional — with `WP_REQUIRE_NODE_TOK
 that node's sections as **UNAUTHORIZED** with the fix in the message:
 
 ```bash
-WP_NODE_TOKEN=$(curl -s -X POST http://127.0.0.1:8090/api/nodes/ai-dev/token \
+WP_NODE_TOKEN=$(curl -s -X POST http://127.0.0.1:8090/api/nodes/<node-id>/token \
                   | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
-./run.sh agent ai-dev            # loopback: plain http is fine
+./run.sh agent <node-id>         # loopback: plain http is fine
 # from another machine, through the proxy:
-python3 host-agent.py --node-id ai-dev --server https://my-workstation:8443
+python3 host-agent.py --node-id <node-id> --server https://<collector-host>:8443
 ```
 
 Tokens are compared with `secrets.compare_digest`. The same value authenticates both
@@ -471,12 +471,23 @@ The relay **refuses to publish the collector**: `--upstream …:8090` exits with
 usage error unless you pass `--allow-collector-port` deliberately, because that
 path would put node tokens and BMC credentials on the LAN in cleartext.
 
-One command on the Incus host:
+One command on the Incus host — **zero arguments**: discovery finds the collector
+proxy on its own (Incus runtime, mDNS/DNS-SD `_telemetry-bridge._tcp.local`, the
+HMAC-signed UDP beacon, then DNS SRV), so there is no container name, no IP and no
+LAN address to hardcode:
 
 ```bash
 curl -fsSL -o /tmp/install-host-bridge.sh \
-  https://raw.githubusercontent.com/<your-fork>/master/deploy/host-bridge/install-host-bridge.sh
-bash /tmp/install-host-bridge.sh --container <incus-container-name> --lan-ip 192.168.1.1
+  https://raw.githubusercontent.com/<your-fork>/main/deploy/host-bridge/install-host-bridge.sh
+bash /tmp/install-host-bridge.sh
+```
+
+It prints the origin to paste into Agent Canvas (e.g. `https://<host-lan-ip>:8543`).
+If discovery finds nothing on your network, pin it explicitly instead:
+
+```bash
+bash /tmp/install-host-bridge.sh --container <incus-container-name>   # needs the incus CLI here
+bash /tmp/install-host-bridge.sh --container-ip <collector-proxy-ip>  # Incus runs elsewhere
 ```
 
 (the repo has no remote configured, so fetch the file however you normally move
@@ -491,17 +502,20 @@ every browser socket alone). The nohup fallback keeps a pid file in
 previous relay instead of dying on `EADDRINUSE` while the summary still prints the
 new upstream.
 
-It finds the container's current address through `incus list`, proves the proxy
-behind it really serves the collector, copies `wp-host-bridge.py` to
+With no arguments it discovers the collector proxy (Incus runtime, mDNS/DNS-SD,
+UDP beacon, DNS SRV) and, when a container name is given, finds the container's
+current address through `incus list`; either way it proves the proxy behind the
+address really serves the collector, copies `wp-host-bridge.py` to
 `~/.local/share/workstation-pulse/bridge/`, writes
 `~/.config/workstation-pulse/bridge.env`, installs a **systemd user unit** plus a
 refresh timer, and turns on lingering so the whole thing comes back after a reboot
 with nobody logged in. No sudo: the published port is unprivileged and every file
-lives under `$HOME`. If the host has no user manager it starts with `nohup` and
-says so out loud rather than pretending it survives reboots.
+lives under `$HOME`. If the host has no user manager (NixOS, containers, minimal
+images) it starts with `nohup` and says so out loud rather than pretending it
+survives reboots.
 
 Then the origin to paste into Agent Canvas is the one it prints, e.g.
-`https://192.168.1.1:8543`.
+`https://<host-lan-ip>:8543`.
 
 | file | role |
 | --- | --- |
@@ -630,7 +644,7 @@ probe instead of hand-rolled curls:
 ```bash
 scripts/proxy-e2e.sh --base https://localhost:8443 --token "$WP_NODE_TOKEN"
 scripts/proxy-e2e.sh --base https://localhost:8543 \
-    --collector http://127.0.0.1:8190 --node ai-dev --rotate-token   # rootless stack
+    --collector http://127.0.0.1:8190 --node <node-id> --rotate-token   # rootless stack
 # the process-log sink too (it is not guessed: pass it explicitly)
 scripts/proxy-e2e.sh --base https://localhost:8543 --token "$WP_NODE_TOKEN" \
     --process-log ~/.local/state/workstation-pulse/proxy.log
@@ -785,7 +799,7 @@ curl -s localhost:8090/api/nodes                  # registry (secrets redacted)
 curl -s localhost:8090/api/nodes/my-workstation/snapshot
 curl -s "localhost:8090/api/nodes/my-workstation/history?window=900"
 curl -s "localhost:8090/api/nodes/my-workstation/logs/incus?lines=100"
-curl -s -X POST localhost:8090/api/incus/my-workstation/ai-dev/restart
+curl -s -X POST localhost:8090/api/incus/my-workstation/<container>/restart
 curl -s -X POST localhost:8090/api/nodes/my-workstation/services/pin \
      -H 'content-type: application/json' -d '{"unit":"docker.service"}'
 python3 -m websockets "ws://localhost:8090/ws/telemetry?window=900"   # live stream
@@ -1015,16 +1029,36 @@ with its own per-node token, which the agent reads from `environmentFile`.
 
 ### Option summary
 
+`services.workstation-pulse-agent` (the host agent):
+
 | Option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `enable` | boolean | `false` | `lib.mkEnableOption` |
 | `package` | package | built package | the agent derivation to run |
 | `nodeId` | str | `config.networking.hostName` | node id reported to the collector |
-| `serverUrl` | str | — | collector base URL, e.g. `https://192.168.1.1:8543` |
+| `serverUrl` | str | `""` | collector base URL, e.g. `https://<collector-host>:8543`. **Empty = zero-config**: the agent discovers the collector over mDNS/beacon/Incus/SRV and enrolls automatically (set `WP_DISCOVERY_SECRET` in the environment file for the cryptographic enrollment path). An explicit `serverUrl` always wins over discovery. |
 | `interval` | number | `1.5` | seconds between snapshots |
 | `pinnedServices` | listOf str | `[]` | units passed as `--pin` |
 | `environmentFile` | nullOr path | `/etc/workstation-pulse/agent.env` | holds `WP_NODE_TOKEN` + `WP_CA_BUNDLE` |
 | `extraArgs` | listOf str | `[ "--no-serve" ]` | extra agent flags |
+
+`services.telemetry-bridge` (the LAN HTTPS/WSS relay, the NixOS form of
+`deploy/host-bridge/install-host-bridge.sh`):
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enable` | boolean | `false` | `lib.mkEnableOption` |
+| `package` | package | built package | the bridge derivation to run |
+| `listen` | str | `":8543"` | dual-stack wildcard bind, no fixed IP |
+| `upstream` | str | `""` | collector proxy host:port. **Empty = zero-config**: discovery (mDNS/DNS-SD, UDP beacon, Incus socket/bridge inspection, DNS SRV) instead of a hardcoded address |
+| `discover` | bool | `true` | force discovery even when `upstream` is set |
+| `allow` | listOf str | `[]` | CIDRs allowed to connect; empty = computed dynamically from active interfaces/Incus bridges |
+| `environmentFile` | nullOr path | `/var/lib/workstation-pulse/bridge.env` | auto-bootstrapped on first boot with a random `WP_DISCOVERY_SECRET` (mode 0600) |
+| `openFirewall` | bool | `true` | opens the published TCP port + UDP discovery ports |
+| `enableMdns` | bool | `true` | enables avahi so the mDNS layer works |
+| `discoveryPorts` | listOf port | `[ 5353 4370 ]` | mDNS + HMAC-signed UDP beacon ports |
+| `incusAccess` | bool | `true` | incus/incus-admin groups for the Incus discovery layer (no-op off Incus) |
+| `extraArgs` | listOf str | `[]` | extra bridge flags (e.g. `[ "--pin" ]`) |
 
 ### A. Flake-input usage
 
@@ -1036,14 +1070,33 @@ Add the flake as an input and import the module in your NixOS configuration:
 {
   imports = [ inputs.workstation-pulse.nixosModules.workstation-pulse-agent ];
 
+  # Host agent: zero-config by default. Omit serverUrl and the agent discovers
+  # the collector over mDNS/beacon/Incus/SRV and enrolls automatically.
   services.workstation-pulse-agent = {
     enable = true;
     nodeId = "my-workstation";          # must match the collector node
-    serverUrl = "https://192.168.1.1:8543";    # collector origin (Caddy proxy)
+    # serverUrl = "https://<collector-host>:8543";  # optional: pin the origin
     interval = 1.5;
     pinnedServices = [ "incus" "docker" ];
     # environmentFile defaults to /etc/workstation-pulse/agent.env
     # extraArgs defaults to [ "--no-serve" ] — keep it push-only
+  };
+}
+```
+
+The LAN bridge (the NixOS form of `deploy/host-bridge/install-host-bridge.sh`) is
+the same zero-config story: `enable = true` with no `upstream` discovers the
+collector proxy, auto-bootstraps its discovery secret on first boot, opens the
+firewall and enables avahi — no hardcoded IP, no manual `bridge.env`:
+
+```nix
+{
+  imports = [ inputs.workstation-pulse.nixosModules.telemetry-bridge ];
+
+  services.telemetry-bridge = {
+    enable = true;
+    # upstream = "<collector-proxy-host>:8543";  # optional: pin the upstream
+    # listen defaults to ":8543" (dual-stack wildcard, no fixed IP)
   };
 }
 ```
@@ -1122,6 +1175,43 @@ nix flake metadata /tmp/wp-sha1
 Do **not** attempt to re-create the remote as SHA-1: GitHub rejects a SHA-1 push
 to a SHA-256 repository with "the receiving end does not support this
 repository's hash algorithm", so the remote must stay SHA-256.
+
+#### Tarball + `https://` input (no local SHA-1 checkout needed)
+
+If you would rather not extract a SHA-1 repo by hand, point the flake input at a
+GitHub **tarball** over `https://` and pin it with `flake = false` + a Nix
+`sha256` hash. Nix fetches the tarball directly (no libgit2, so the SHA-256
+object format is irrelevant) and verifies the tree hash:
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    workstation-pulse = {
+      url = "https://github.com/<your-fork>/workstation-pulse/archive/refs/heads/main.tar.gz";
+      flake = false;          # a plain source tarball, not a flake
+    };
+  };
+}
+```
+
+Then import the module from the unpacked tree (the tarball has no `flake.nix`
+resolution of its own, so reference the module file inside it):
+
+```nix
+{
+  imports = [
+    (import "${inputs.workstation-pulse}/nix/module.nix")
+  ];
+  services.workstation-pulse-agent.enable = true;
+  services.telemetry-bridge.enable = true;
+}
+```
+
+On the first `nix flake update` (or when the tarball changes) Nix reports a hash
+mismatch and prints the new `sha256`; paste it into the input. This is the same
+"pin the exact tree" guarantee the SHA-1 extraction gives, without the two-repo
+dance.
 
 ### Placing the environment file (the node token)
 

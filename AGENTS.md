@@ -91,7 +91,7 @@ so a schema surprise degrades one card instead of blanking the page.
   `/ws/telemetry` for gap p50/p95/max plus per-section `status`/`reason`, and
   `curl /api/health` for the counters. Latest run: 41 frames, p50 1.501s, p95 1.537s, max 1.804s,
   0 gaps >2s, 1 overrun (the first tick, which pays cold-start subprocess latency), coverage
-  `enabled 3 / live 1`, silent `ai-dev`, `vibe-workspace` (`endpoint_unreachable` on all
+  `enabled 3 / live 1`, the two example nodes silent (`endpoint_unreachable` on all
   sections, hosts not yet running an agent).
 
 ## Canvas App (`apps/workstation-pulse`)
@@ -171,7 +171,7 @@ The dashboard is also an OpenHands **App for Agent Canvas**: one page at `/pulse
    Use `WP_TLS=1 ./run.sh` (self-signed, SANs = localhost/127.0.0.1/every global IPv4) so the
    App origin is `https://…:8090` and the stream is `wss://`.
 3. **Namespace.** The sandbox/VM's `127.0.0.1` is not the user's browser's `127.0.0.1`; `/projects`
-   here is a ZFS mount of the `vibe-workspace` Incus container, so a collector started in this
+   here is a ZFS mount of the host's Incus container, so a collector started in this
    sandbox is *not* reachable from the user's machine at all. It binds loopback by default, so even
    the container IP (`172.17.0.X`) does not answer — `run.sh` says so and points remote clients at
    the TLS proxy instead. To reach it from outside, either run the proxy (§5 of README) or
@@ -343,7 +343,7 @@ file, or `reset=true` on the terminal tool to get a clean session.
 Same stack, no sudo, nothing outside `$HOME`. Verified live in this dev container:
 `https://localhost:8543/api/health` → 200 with CA verification (hostname/localhost/127.0.0.1),
 `wss://…/ws/telemetry` backfill for 3 nodes, token matrix 200/403/200, a `--no-serve` agent
-accepted (`/api/health → agent_pushes: ["ai-dev"]`), and `/etc`, `/var/log/caddy`, `/var/lib`
+accepted (`/api/health → agent_pushes: ["<node-id>"]`), and `/etc`, `/var/log/caddy`, `/var/lib`
 left untouched.
 
 - **`$USER` is not exported** — it is a login-shell convenience. Under `set -u`, cron/systemd/
@@ -355,7 +355,7 @@ left untouched.
   `bash -c '…"$1"…' _ "$dir"` — a double-quoted `"$1"` inside the outer string expands in the
   wrong shell (empty), and `env -C` is GNU-only (breaks on macOS/busybox).
 - **A `stack.env` read with `set -a; . file` *overrides* explicitly passed env vars.**
-  `WP_NODE_ID=ai-dev ./deploy/stack-user.sh start agent` silently got the recorded hostname.
+  `WP_NODE_ID=<node-id> ./deploy/stack-user.sh start agent` silently got the recorded hostname.
   Config files are defaults: only export keys that are still unset.
 - **Ports must be propagated to every layer.** `--collector-port` rewrote nothing before: the unit
   kept binding 8090 and both proxy configs kept pointing at `127.0.0.1:8090`, so the proxy fronted
@@ -421,7 +421,7 @@ left untouched.
   `WP_NODE_TOKEN`, `WP_CA_BUNDLE`, `WP_INSECURE`, `WP_AGENT_INTERVAL`, `WP_AGENT_PORT`,
   `WP_AGENT_HOST`, `WP_BMC_*`, `WP_REDFISH_*`, `WP_PIN`. There is no `WP_COLLECTOR_URL`,
   `WP_MODE`, or `WP_INSECURE_TLS` — inventing them silently disables auth or TLS verification.
-  Template unit instances take the node id from `%i` (`workstation-pulse-agent@ai-dev`).
+  Template unit instances take the node id from `%i` (`workstation-pulse-agent@<node-id>`).
 - **Rootless is not root-invisible**: journal/Incus collectors need `systemd-journal`/incus group
   membership, so those cards report `unavailable`. `sensors`, `nvidia-smi`, `zpool`,
   `ipmitool -I lanplus` all work unprivileged. Ports <1024 remain out of reach.
