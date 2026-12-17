@@ -1,11 +1,11 @@
 # Workstation Pulse — host telemetry agent, USER unit (rootless).
 #
-# Runs on a *sub-node* (ai-dev, vibe-workspace, ...) as an ordinary user and pushes
-# telemetry to the collector over the TLS proxy. No root, no inbound port.
+# Runs on a *sub-node* (<node-id>) as an ordinary user and pushes telemetry to the
+# collector over the TLS proxy. No root, no inbound port.
 #
 #   cp deploy/user/workstation-pulse-agent@.service ~/.config/systemd/user/
 #   systemctl --user daemon-reload
-#   systemctl --user enable --now workstation-pulse-agent@ai-dev
+#   systemctl --user enable --now workstation-pulse-agent@<node-id>
 #   loginctl enable-linger "$USER"
 #
 # The token is a secret, so it does not go in this file. Put it in an env file the

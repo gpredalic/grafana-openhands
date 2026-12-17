@@ -188,6 +188,12 @@ fi
 # listens for the UDP beacon, and falls back to a DNS SRV lookup. The first hit
 # wins and its origin is printed, so the operator sees where the proxy was found.
 #
+# This path is the zero-arg default and must work on BOTH a systemd-user host
+# and a host with no user manager (NixOS, containers, minimal images): discovery
+# is pure Python over the network/runtime and touches neither systemd nor the
+# user bus, so the same code runs before the systemd/nohup branch below decides
+# how the relay is actually started.
+#
 # The discovery module returns {"origin": "http(s)://host:port", "via": ...}.
 # The relay dials host:port, so the scheme is stripped here (urlsplit handles
 # IPv6 literals and a missing port correctly). PROXY_PORT is only used when the
