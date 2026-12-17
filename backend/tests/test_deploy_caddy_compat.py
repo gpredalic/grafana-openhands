@@ -609,3 +609,107 @@ class TestPort80BindFailureIsFatal(unittest.TestCase):
         self.assertEqual(code, "200", "the fixed config failed while :80 was held:\n" + log[-800:])
         self.assertNotIn("enabling automatic HTTP->HTTPS redirects", log)
         self.assertNotIn("listening on :80", log)
+class TestCatchAllBindsAsPortNotHostname(unittest.TestCase):
+    """The catch-all HTTPS site must bind the proxy *port*, not :443.
+
+    A bare `{$WP_PROXY_PORT:8443}` site address is parsed by Caddy as a HOSTNAME
+    (a site address without a port defaults to :443 for HTTPS). On a rootless
+    install that means Caddy tries to bind :443 and dies with
+    `listen tcp :443: bind: permission denied`. The fix is a leading colon:
+    `:{$WP_PROXY_PORT:8443}` is a port-only site address, so Caddy binds the
+    proxy port (8443 default, 8543 on Incus) and never :443 or :80.
+
+    caddy is not installed on every host, so this test asserts the Caddyfile
+    *text* (the structural fix) and, when a caddy binary IS available, also runs
+    `caddy adapt` to confirm the config parses and the catch-all server binds the
+    right port.
+    """
+
+    def test_catch_all_site_line_starts_with_a_colon(self):
+        """The catch-all site address must be `:{$WP_PROXY_PORT:...}`, not a bare
+        placeholder (which Caddy reads as a hostname -> :443)."""
+        text = CADDYFILE.read_text()
+        # Find the catch-all site block: it is the one whose comment block mentions
+        # "Catch-all HTTPS site". The site line is the first non-comment line after
+        # the closing `# ---` separator that follows that comment.
+        lines = text.splitlines()
+        catch_all_line = None
+        for i, line in enumerate(lines):
+            if "{$WP_PROXY_PORT:8443}" in line and not line.lstrip().startswith("#"):
+                catch_all_line = line
+                break
+        self.assertIsNotNone(
+            catch_all_line,
+            "no site line containing {$WP_PROXY_PORT:8443} found in the Caddyfile")
+        stripped = catch_all_line.strip()
+        self.assertTrue(
+            stripped.startswith(":"),
+            f"catch-all site address must start with ':' (port-only), got: {stripped!r}")
+        # It must NOT be a bare placeholder (hostname form).
+        self.assertFalse(
+            stripped.startswith("{$WP_PROXY_PORT"),
+            f"catch-all site address is a bare placeholder (parsed as hostname -> :443): "
+            f"{stripped!r}")
+
+    def test_skip_install_trust_is_in_the_global_block(self):
+        """Rootless Caddy must not try to write to the system trust store.
+
+        Without `skip_install_trust` in the global options block, Caddy attempts
+        to install its local CA into /etc/ssl/certs (or the system trust store)
+        on startup. A rootless uid cannot write there, so the process fails with
+        a permission error. The directive must appear inside the top-level `{ ... }`
+        global options block (before the first site block)."""
+        text = CADDYFILE.read_text()
+        self.assertIn(
+            "skip_install_trust", text,
+            "skip_install_trust is missing from the Caddyfile — rootless Caddy "
+            "will try to write to the system trust store and fail")
+        # Verify it is inside the global block (the first `{ ... }` at the top level).
+        # The global block starts with a `{` on its own line and ends with `}` on
+        # its own line before the first site block.
+        lines = text.splitlines()
+        in_global = False
+        found_in_global = False
+        brace_depth = 0
+        for line in lines:
+            stripped = line.strip()
+            if not in_global and stripped == "{":
+                in_global = True
+                brace_depth = 1
+                continue
+            if in_global:
+                brace_depth += stripped.count("{") - stripped.count("}")
+                if "skip_install_trust" in stripped:
+                    found_in_global = True
+                if brace_depth <= 0:
+                    break
+        self.assertTrue(
+            found_in_global,
+            "skip_install_trust must be inside the global options block "
+            "(the top-level { ... } before the first site)")
+
+    @unittest.skipUnless(BINARIES, "no caddy binary on this host")
+    def test_caddy_adapt_binds_the_catch_all_on_the_proxy_port(self):
+        """When caddy IS available, confirm the adapted JSON has the catch-all
+        server on the proxy port, not :443."""
+        caddy = BINARIES.get(NEWEST) or next(iter(BINARIES.values()))
+        result = adapt(caddy, CADDYFILE.read_text())
+        self.assertEqual(result.returncode, 0,
+                         f"caddy adapt failed:\n{result.stderr[-800:]}")
+        cfg = json.loads(result.stdout)
+        servers = cfg.get("apps", {}).get("http", {}).get("servers", {})
+        # The catch-all server should have a listen address that is a port
+        # (starts with ":") and contains the proxy port (8443 default).
+        catch_all_found = False
+        for name, srv in servers.items():
+            listen = srv.get("listen", [])
+            for addr in listen:
+                if addr.startswith(":8443") or addr.startswith(":{$WP_PROXY_PORT"):
+                    catch_all_found = True
+                    # Must NOT be :443
+                    self.assertNotIn(":443", addr,
+                                     f"catch-all server {name} binds :443 (hostname form): {addr}")
+        self.assertTrue(
+            catch_all_found,
+            f"no server in the adapted config binds :8443 (the proxy port). "
+            f"Servers: {list(servers.keys())}")
