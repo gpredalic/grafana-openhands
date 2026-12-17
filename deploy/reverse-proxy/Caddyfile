@@ -317,6 +317,10 @@ http://{$WP_LAN_IP:127.0.0.1}:{$WP_HTTP_PORT:8544} {
 # the no-SNI handshake from an IP-literal URL is served by the global
 # default_sni above.
 # ---------------------------------------------------------------------------
+# Leading colon is REQUIRED: Caddy treats a bare port as a hostname, so a
+# missing colon makes it bind to a host named "8543" and fail. The colon
+# makes this a port-only listen on the env placeholder WP_PROXY_PORT (8543
+# for the Incus bridge deployment; 8443 default).
 :{$WP_PROXY_PORT:8443} {
 	tls internal
 
