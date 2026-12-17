@@ -266,6 +266,12 @@ in {
           # non-Incus box does not fail the unit.
           SupplementaryGroups = incusGroups;
 
+          # Read-only view of the Incus state directory for the bridge-link
+          # inspection layer of discovery. Conditional on incusAccess so a
+          # non-Incus box does not get a path that may not exist (which would
+          # fail the unit at start).
+          ReadOnlyPaths = lib.optionals bridgeCfg.incusAccess [ "/var/lib/incus" ];
+
           # The discovery secret and tuning knobs come from the environment file,
           # never from argv. A missing file is tolerated (- prefix); the bootstrap
           # above creates it on first boot.

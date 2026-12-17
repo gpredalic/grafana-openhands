@@ -551,5 +551,90 @@ class IncusAddressDiscovery(unittest.TestCase):
                              f"{name} still greps for a marker Incus never prints")
 
 
+class DiscoveryRetry(unittest.TestCase):
+    """The collector container may still be booting when the bridge starts.
+
+    A single failed discovery pass used to call parser.error() and exit with
+    status 2, which systemd reports as a crash ("--listen and --upstream must
+    both be host:port" flap). The bridge must instead retry discovery with
+    backoff and only fail loudly (exit 1, not 2) once the retry cap is reached.
+    """
+
+    def _run_discover(self, results, retries=5, max_seconds=0, listen="127.0.0.1:18999"):
+        """Run main() with --discover against a scripted discover_collector.
+
+        `results` is a list: each entry is returned by successive calls; the
+        last entry repeats once exhausted. time.sleep is stubbed so backoff
+        never actually sleeps. `listen` must be a valid host:port so the
+        post-discovery validation passes. When discovery SUCCEEDS, main() goes
+        on to run the real relay loop, so Bridge.run is stubbed to return
+        immediately. Returns (exit_code, stderr_text, calls).
+        """
+        import contextlib
+        import io
+
+        calls = {"n": 0}
+
+        def fake_discover(secret="", node_id="", timeout=3.0):
+            idx = min(calls["n"], len(results) - 1)
+            calls["n"] += 1
+            return results[idx]
+
+        err = io.StringIO()
+        original_discover = bridge.wp_discovery.discover_collector
+        original_sleep = bridge.time.sleep
+        original_run = bridge.Bridge.run
+        bridge.wp_discovery.discover_collector = fake_discover
+        bridge.time.sleep = lambda _s: None
+        bridge.Bridge.run = lambda self, host, port: 0
+        try:
+            with contextlib.redirect_stderr(err):
+                rc = bridge.main(["--discover", "--listen", listen,
+                                  "--discover-retries", str(retries),
+                                  "--discover-max-seconds", str(max_seconds),
+                                  "-q"])
+        finally:
+            bridge.wp_discovery.discover_collector = original_discover
+            bridge.time.sleep = original_sleep
+            bridge.Bridge.run = original_run
+        return rc, err.getvalue(), calls["n"]
+
+    def test_discover_retries_until_collector_appears(self):
+        """None on the first calls, then a valid origin: no SystemExit(2)."""
+        found = {"origin": "http://192.0.2.10:8543", "via": "incus"}
+        rc, _err, calls = self._run_discover([None, None, found])
+        self.assertEqual(rc, 0, "discovery must succeed once the collector appears")
+        self.assertGreaterEqual(calls, 3, "must have retried, not given up on call 1")
+
+    def test_discover_failure_exits_1_not_2(self):
+        """Cap reached with no collector: exit 1 (restartable), never 2."""
+        rc, err, _calls = self._run_discover([None], retries=2)
+        self.assertEqual(rc, 1, "must exit 1 so Restart=always restarts the unit")
+        self.assertNotIn("must both be host:port", err,
+                         "must not surface the argparse status-2 crash message")
+        self.assertIn("no collector found", err)
+
+    def test_retry_loop_logs_a_warning(self):
+        """Each failed attempt logs a retry warning (visible in journalctl)."""
+        import logging
+
+        found = {"origin": "http://192.0.2.10:8543", "via": "incus"}
+        records = []
+
+        class _Capture(logging.Handler):
+            def emit(self, record):
+                records.append(record.getMessage())
+
+        handler = _Capture(level=logging.WARNING)
+        bridge.log.addHandler(handler)
+        try:
+            self._run_discover([None, found], retries=5,
+                               listen="192.0.2.20:18999")
+        finally:
+            bridge.log.removeHandler(handler)
+        self.assertTrue(any("retrying" in m for m in records),
+                        "expected a retry warning in the log, got %r" % records)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -691,6 +691,14 @@ def main(argv=None):
     parser.add_argument("--discovery-timeout", type=float,
                         default=float(os.environ.get("WP_BRIDGE_DISCOVERY_TIMEOUT", "3")),
                         help="seconds each discovery layer may spend (default %(default)s)")
+    parser.add_argument("--discover-retries", type=int,
+                        default=int(os.environ.get("WP_BRIDGE_DISCOVERY_RETRIES", "60")),
+                        help="max discovery attempts before giving up when no collector "
+                             "is found (default %(default)s; 0 = retry until found)")
+    parser.add_argument("--discover-max-seconds", type=float,
+                        default=float(os.environ.get("WP_BRIDGE_DISCOVERY_MAX_SECONDS", "600")),
+                        help="max total seconds spent retrying discovery before giving up "
+                             "(default %(default)s; 0 = no time cap)")
     parser.add_argument("--allow", action="append",
                         default=[s for s in
                                  os.environ.get("WP_BRIDGE_ALLOW", "").split(",") if s],
@@ -737,26 +745,60 @@ def main(argv=None):
     # find the collector over mDNS/beacon/Incus/SRV instead of requiring a static
     # address. The discovered origin is the proxy's LAN/container address, which
     # is exactly what --upstream would have been.
+    #
+    # Boot-race hardening: the collector container may still be starting when
+    # the bridge unit starts. A single failed discovery pass used to call
+    # parser.error() and exit with status 2, which systemd reports as a crash
+    # ("--listen and --upstream must both be host:port" flap). Instead, retry
+    # with exponential backoff (1s, 2s, 4s, ... capped at 30s) until the
+    # collector is found or the retry/time cap is reached; only then fail with a
+    # clear message so Restart=always/RestartSec=3 keeps the unit alive.
     if not args.upstream or args.discover:
-        found = wp_discovery.discover_collector(
-            secret=os.environ.get("WP_DISCOVERY_SECRET", ""),
-            timeout=args.discovery_timeout)
+        deadline = (time.monotonic() + args.discover_max_seconds
+                    if args.discover_max_seconds > 0 else None)
+        attempt = 0
+        backoff = 1.0
+        found = None
+        while True:
+            found = wp_discovery.discover_collector(
+                secret=os.environ.get("WP_DISCOVERY_SECRET", ""),
+                timeout=args.discovery_timeout)
+            if found:
+                break
+            attempt += 1
+            if args.discover_retries and attempt >= args.discover_retries:
+                break
+            if deadline is not None and time.monotonic() >= deadline:
+                break
+            log.warning("no collector found via discovery (mDNS/beacon/incus/srv); "
+                        "retrying in %.0fs (attempt %d)", backoff, attempt)
+            time.sleep(backoff)
+            backoff = min(backoff * 2, 30.0)
         if found:
             origin = found["origin"]
             log.info("discovered collector via %s: %s", found["via"], origin)
             # The discovered origin is http(s)://host:port; the bridge relays to
-            # the proxy's host:port, so strip the scheme.
-            up_host, _, up_port_text = origin.rpartition("//")
-            up_host = up_host.rstrip("/")
+            # the proxy's host:port, so strip the scheme. Split on "://" (not
+            # "//", which would also match the "host:port" part and leave a
+            # dangling "http:" in the upstream).
+            scheme, _, hostport = origin.partition("://")
+            hostport = hostport.rstrip("/")
+            up_host, _, up_port_text = hostport.rpartition(":")
             if not up_port_text.isdigit():
                 up_host, _, up_port_text = up_host.rpartition(":")
             args.upstream = f"{up_host}:{up_port_text}"
         elif not args.upstream:
-            parser.error(
-                "no collector found via discovery (mDNS/beacon/incus/srv) and --upstream "
-                "is not set. Set WP_BRIDGE_UPSTREAM=<container-ip>:<proxy-port> in "
-                "~/.config/workstation-pulse/bridge.env, or pass --upstream, or ensure "
-                "the collector advertises itself (WP_DISCOVERY_ENABLED=1).")
+            # Genuinely no collector: fail loudly but WITHOUT parser.error (which
+            # exits with status 2 and reads as a crash to systemd). Exit 1 so the
+            # unit restarts and the collector gets more time to come up.
+            sys.stderr.write(
+                "error: no collector found via discovery (mDNS/beacon/incus/srv) after "
+                "%d attempt(s) and --upstream is not set. The collector may still be "
+                "starting; the service will be restarted. Set WP_BRIDGE_UPSTREAM="
+                "<container-ip>:<proxy-port> in bridge.env, or pass --upstream, or "
+                "ensure the collector advertises itself (WP_DISCOVERY_ENABLED=1).\n"
+                % attempt)
+            return 1
 
     if not args.upstream:
         parser.error(
