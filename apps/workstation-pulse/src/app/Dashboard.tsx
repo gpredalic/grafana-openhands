@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion, useMotionValueEvent, useScroll, useSpring, useTransform, type MotionValue } from "framer-motion";
+import { motion, useMotionValueEvent, useScroll, useSpring } from "framer-motion";
 import { Activity, Boxes, Check, ChevronDown, Cpu, LayoutGrid, Moon, Network, Plus, RefreshCw, Server, ShieldAlert, Sun, Wifi, WifiOff } from "lucide-react";
 import { SystemCard, ThermalsCard, ZfsStorageCard } from "../shared/components/cards-host";
 import { BmcHealthCard, GpuFarmCard } from "../shared/components/cards-gpu-bmc";
@@ -89,8 +89,6 @@ export default function App({ focusNodeId, onboarding }: DashboardProps = {}) {
   const scrollContainerRef = useMemo(() => (scrollRoot.container ? { current: scrollRoot.container } : null), [scrollRoot.container]);
   const { scrollYProgress } = useScroll(scrollContainerRef ? { container: scrollContainerRef, axis: "y" as const } : { axis: "y" as const });
   const bar = useSpring(scrollYProgress, { stiffness: 90, damping: 22 });
-  const heroOpacity = useTransform(scrollYProgress, [0, 0.06], [1, 0.15]);
-  const heroLift = useTransform(scrollYProgress, [0, 0.06], [0, -26]);
   const [scrolled, setScrolled] = useState(false);
   useMotionValueEvent(scrollYProgress, "change", (v) => setScrolled(v > 0.012));
 
@@ -172,42 +170,79 @@ export default function App({ focusNodeId, onboarding }: DashboardProps = {}) {
         </header>
 
         <main className="wp-main">
-          <div className="wp-stream-rail-wrap">
-            <p className="wp-stream-rail label flex items-center gap-2">
-              <span className={`h-1.5 w-1.5 rounded-full ${link.status === "open" ? "live-dot" : ""}`} style={{ background: `var(--c-${tone === "live" ? "live" : tone})` }} />
-              websocket /ws/telemetry · {link.status} · tick {num(link.tickSeconds, 1)}s · {link.clients} client{link.clients === 1 ? "" : "s"}
-            </p>
-            <span className="num inline-flex items-center gap-1.5 text-[0.68rem] font-bold ink-3">
-              {link.status === "open" ? <Wifi size={12} /> : <WifiOff size={12} />}
-              last frame {ago(link.lastTickAt)}
-              {link.resolution === "coarse" ? ` · ${link.windowSeconds / 3600}h at ${num(link.coarseSeconds ?? 15, 0)}s downsample` : ` · ${link.historySeconds / 60}m at ${num(link.tickSeconds, 1)}s`}
-            </span>
-          </div>
+          <div className="wp-layout">
+            <nav className="wp-nav" aria-label="dashboard sections">
+              {TABS.map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setTab(t.id)}
+                  className={`wp-nav-item ${tab === t.id ? "is-active" : ""}`}
+                  aria-current={tab === t.id ? "page" : undefined}
+                  title={t.label}
+                >
+                  {t.icon}
+                  <span>{t.label}</span>
+                </button>
+              ))}
+            </nav>
 
-          {!active ? (
-            <BentoCard span="wp-span-12">
-              <p className="text-[0.85rem] font-bold ink-2">Loading the node registry… <span className="num">if this persists, the FastAPI backend on :8090 is not reachable.</span></p>
-            </BentoCard>
-          ) : (
-            <div className="wp-bento-wrap">
-              <div className="wp-bento mt-4">
+            <div className="wp-layout-body">
+              <div className="wp-stream-rail-wrap">
+                <p className="wp-stream-rail label flex items-center gap-2">
+                  <span className={`h-1.5 w-1.5 rounded-full ${link.status === "open" ? "live-dot" : ""}`} style={{ background: `var(--c-${tone === "live" ? "live" : tone})` }} />
+                  websocket /ws/telemetry · {link.status} · tick {num(link.tickSeconds, 1)}s · {link.clients} client{link.clients === 1 ? "" : "s"}
+                </p>
+                <span className="num inline-flex items-center gap-1.5 text-[0.68rem] font-bold ink-3">
+                  {link.status === "open" ? <Wifi size={12} /> : <WifiOff size={12} />}
+                  last frame {ago(link.lastTickAt)}
+                  {link.resolution === "coarse" ? ` · ${link.windowSeconds / 3600}h at ${num(link.coarseSeconds ?? 15, 0)}s downsample` : ` · ${link.historySeconds / 60}m at ${num(link.tickSeconds, 1)}s`}
+                </span>
+              </div>
+
+              {!active ? (
+                <BentoCard span="wp-span-12">
+                  <p className="text-[0.85rem] font-bold ink-2">Loading the node registry… <span className="num">if this persists, the FastAPI backend on :8090 is not reachable.</span></p>
+                </BentoCard>
+              ) : (
+                <div className="wp-bento-wrap">
+                  <div className="wp-bento">
                 <TabPane id="overview" active={tab === "overview"}>
-                  <FleetStrip nodes={nodes} activeId={activeId} onPick={setActiveId} />
-                  <AlertCenter onPickNode={setActiveId} />
-                  <HeroBlock active={active} heroOpacity={heroOpacity} heroLift={heroLift} />
-                  <CardBoundary label="system"><SystemCard nodeId={activeId} /></CardBoundary>
-                  <CollectionPath node={active} snap={snap} />
-                  <CardBoundary label="thermals"><ThermalsCard nodeId={activeId} /></CardBoundary>
-                  <CardBoundary label="zfs"><ZfsStorageCard nodeId={activeId} /></CardBoundary>
+                  <KpiStrip nodes={nodes} link={link} alertCount={alertCount} />
+                  <div className="wp-section">
+                    <p className="wp-section-title"><LayoutGrid size={13} /> Fleet &amp; alerts</p>
+                    <FleetStrip nodes={nodes} activeId={activeId} onPick={setActiveId} />
+                    <AlertCenter onPickNode={setActiveId} />
+                  </div>
+                  <div className="wp-section">
+                    <p className="wp-section-title"><Cpu size={13} /> Compute</p>
+                    <CardBoundary label="system"><SystemCard nodeId={activeId} /></CardBoundary>
+                    <CollectionPath node={active} snap={snap} />
+                  </div>
+                  <div className="wp-section">
+                    <p className="wp-section-title"><Activity size={13} /> Thermals &amp; storage</p>
+                    <CardBoundary label="thermals"><ThermalsCard nodeId={activeId} /></CardBoundary>
+                    <CardBoundary label="zfs"><ZfsStorageCard nodeId={activeId} /></CardBoundary>
+                  </div>
                 </TabPane>
 
                 <TabPane id="compute" active={tab === "compute"}>
-                  <CardBoundary label="system"><SystemCard nodeId={activeId} /></CardBoundary>
-                  <CardBoundary label="zfs"><ZfsStorageCard nodeId={activeId} /></CardBoundary>
-                  <CardBoundary label="gpus"><GpuFarmCard nodeId={activeId} /></CardBoundary>
+                  <div className="wp-section">
+                    <p className="wp-section-title"><Cpu size={13} /> Compute</p>
+                    <CardBoundary label="system"><SystemCard nodeId={activeId} /></CardBoundary>
+                  </div>
+                  <div className="wp-section">
+                    <p className="wp-section-title"><Cpu size={13} /> GPUs</p>
+                    <CardBoundary label="gpus"><GpuFarmCard nodeId={activeId} /></CardBoundary>
+                  </div>
+                  <div className="wp-section">
+                    <p className="wp-section-title"><Activity size={13} /> Storage</p>
+                    <CardBoundary label="zfs"><ZfsStorageCard nodeId={activeId} /></CardBoundary>
+                  </div>
                 </TabPane>
 
                 <TabPane id="network" active={tab === "network"}>
+                  <div className="wp-section">
+                    <p className="wp-section-title"><Network size={13} /> Network</p>
                   <BentoCard span="wp-span-12" id="card-network-placeholder" delay={0.02}>
                     <div className="mb-4 flex items-center justify-between gap-3">
                       <p className="card-title flex items-center gap-2"><Network size={15} /> Network &amp; Bridges</p>
@@ -219,33 +254,51 @@ export default function App({ focusNodeId, onboarding }: DashboardProps = {}) {
                     </div>
                   </BentoCard>
                   <CollectionPath node={active} snap={snap} />
+                  </div>
                 </TabPane>
 
                 <TabPane id="containers" active={tab === "containers"}>
-                  <CardBoundary label="incus"><IncusSection nodeId={activeId} nodeMode={active.mode} onRefresh={loadNodes} /></CardBoundary>
-                  <CardBoundary label="services"><ServicesCard nodeId={activeId} onOpenLogs={setLogUnit} /></CardBoundary>
+                  <div className="wp-section">
+                    <p className="wp-section-title"><Boxes size={13} /> Containers</p>
+                    <CardBoundary label="incus"><IncusSection nodeId={activeId} nodeMode={active.mode} onRefresh={loadNodes} /></CardBoundary>
+                  </div>
+                  <div className="wp-section">
+                    <p className="wp-section-title"><Activity size={13} /> Services</p>
+                    <CardBoundary label="services"><ServicesCard nodeId={activeId} onOpenLogs={setLogUnit} /></CardBoundary>
+                  </div>
                 </TabPane>
 
                 <TabPane id="hardware" active={tab === "hardware"}>
-                  <CardBoundary label="bmc"><BmcHealthCard nodeId={activeId} /></CardBoundary>
+                  <div className="wp-section">
+                    <p className="wp-section-title"><Server size={13} /> Hardware / BMC</p>
+                    <CardBoundary label="bmc"><BmcHealthCard nodeId={activeId} /></CardBoundary>
+                  </div>
                 </TabPane>
 
                 <TabPane id="nodes" active={tab === "nodes"}>
                   {onboarding}
-                  <CardBoundary label="pipeline"><PipelineCard nodeId={activeId} node={active} /></CardBoundary>
-                  <CardBoundary label="setup">
-                    <SetupCard nodes={nodes} activeId={activeId} onPickNode={setActiveId} onEditNode={(node) => { setEditing(node); setModalOpen(true); }} />
-                  </CardBoundary>
+                  <div className="wp-section">
+                    <p className="wp-section-title"><Activity size={13} /> Pipeline</p>
+                    <CardBoundary label="pipeline"><PipelineCard nodeId={activeId} node={active} /></CardBoundary>
+                  </div>
+                  <div className="wp-section">
+                    <p className="wp-section-title"><ShieldAlert size={13} /> Node setup</p>
+                    <CardBoundary label="setup">
+                      <SetupCard nodes={nodes} activeId={activeId} onPickNode={setActiveId} onEditNode={(node) => { setEditing(node); setModalOpen(true); }} />
+                    </CardBoundary>
+                  </div>
                 </TabPane>
-              </div>
+                  </div>
+                </div>
+              )}
             </div>
-          )}
+          </div>
+        </main>
 
-          <footer className="wp-footer">
+        <footer className="wp-footer">
             <span className="num">{nodes.length} configured nodes · sections {SECTION_ORDER.join(" / ")} · SQLite registry at backend/data</span>
             <button onClick={() => { setEditing(active); setModalOpen(true); }} className="neu-btn px-3 py-1.5 text-[0.68rem]" style={{ color: "var(--ink-2)" }}>edit {active?.name ?? "node"}</button>
           </footer>
-        </main>
 
         <NodeModal open={modalOpen} node={editing} onClose={() => setModalOpen(false)} onSaved={loadNodes} />
         <LogDrawer nodeId={activeId} unit={logUnit} onClose={() => setLogUnit(null)} />
@@ -254,9 +307,9 @@ export default function App({ focusNodeId, onboarding }: DashboardProps = {}) {
   );
 }
 
-function HeroBlock({ active, heroOpacity, heroLift }: { active: NodeConfig | null; heroOpacity: MotionValue<number>; heroLift: MotionValue<number> }) {
+export function HeroBlock({ active }: { active: NodeConfig | null }) {
   return (
-    <motion.section style={{ opacity: heroOpacity, y: heroLift }} className="wp-span-12 pt-2 pb-6">
+    <motion.section className="wp-span-12 pt-2 pb-6">
       <h2 className="wp-hero-title max-w-3xl text-[2.15rem] sm:text-[2.7rem]">
         {active?.name ?? "this host"}
         <span className="ink-3 font-extrabold"> — hardware, thermals, BMC, Incus &amp; services, live.</span>
@@ -266,6 +319,30 @@ function HeroBlock({ active, heroOpacity, heroLift }: { active: NodeConfig | nul
         {active?.mode?.startsWith("agent") ? ` and pushed by host-agent.py on ${active.host}` : " on this host"}. Nothing is hard-coded; a tool that is missing shows up as a tool-gap instead of a made-up value.
       </p>
     </motion.section>
+  );
+}
+
+function KpiStrip({ nodes, link, alertCount }: { nodes: NodeConfig[]; link: ReturnType<typeof useLink>; alertCount: number }) {
+  const { enabled, live } = fleetCoverage(nodes, link.coverage);
+  return (
+    <div className="wp-kpi-strip wp-span-12">
+      <div className="wp-kpi">
+        <p className="wp-kpi-value">{live}<span className="ink-3">/{enabled}</span></p>
+        <p className="wp-kpi-label">nodes live / enabled</p>
+      </div>
+      <div className="wp-kpi">
+        <p className="wp-kpi-value" style={{ color: alertCount > 0 ? "var(--c-crit)" : undefined }}>{alertCount}</p>
+        <p className="wp-kpi-label">active alerts</p>
+      </div>
+      <div className="wp-kpi">
+        <p className="wp-kpi-value" style={{ color: link.status === "open" ? "var(--c-live)" : "var(--c-warn)" }}>{link.status === "open" ? "LIVE" : link.status.toUpperCase()}</p>
+        <p className="wp-kpi-label">telemetry link</p>
+      </div>
+      <div className="wp-kpi">
+        <p className="wp-kpi-value">{ago(link.lastTickAt)}</p>
+        <p className="wp-kpi-label">last frame</p>
+      </div>
+    </div>
   );
 }
 

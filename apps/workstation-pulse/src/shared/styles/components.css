@@ -186,7 +186,7 @@
     min-width: 0;
     box-sizing: border-box;
     container-query-type: inline;
-    container-type: inline;
+    container-type: inline-size;
   }
   .wp-bento {
     display: grid;
@@ -194,8 +194,12 @@
     max-width: 100%;
     min-width: 0;
     box-sizing: border-box;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 1.5rem;
+    /* auto-fit with a readable minimum: cards expand smoothly to fill the
+       whole content width instead of being pinned to fixed 12-column spans
+       that leave the right half of a wide pane empty. min() keeps the
+       minimum below the container width so a narrow pane never overflows. */
+    grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+    gap: 1.1rem;
     align-items: start;
   }
 
@@ -217,8 +221,8 @@
     max-width: 100%;
     min-width: 0;
     box-sizing: border-box;
-    container-query-type: inline;
-    container-type: inline;
+    container-query-type: inline-size;
+    container-type: inline-size;
   }
   .wp-col {
     display: grid;
@@ -259,7 +263,7 @@
   /* fleet + alert strip: auto-fit so cards expand smoothly to fill the full
      Canvas width instead of squeezing into fixed narrow columns */
   .wp-col--2to3 {
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   }
   /* surfaces that pair up at a readable width and go four-up when wide */
   @container (min-width: 520px) {
@@ -287,34 +291,26 @@
 
   /* ------------------------------------------------------------------ *
    * Pane tiers — @container when the browser supports it.
+   *
+   *   The grid stays auto-fit at every tier (cards expand to fill the full
+   *   content width). Only the gutter grows with the surface. The wp-span-*
+   *   utilities are kept for the wide tier, where a 12-column grid gives the
+   *   half-width cards (System, Thermals) a real 6-of-12 column instead of
+   *   an auto-fit cell that may be narrower than their content.
    * ------------------------------------------------------------------ */
   @supports (container-type: inline) {
     @container (min-width: 768px) {
       .wp-bento {
-        grid-template-columns: repeat(2, 1fr);
-        gap: 1.75rem;
-      }
-      /* at the two-column tier only the full-width cards span both; the rest
-       * pair up one-per-column, which is what makes the bento readable in a
-       * docked pane */
-      .wp-span-12 {
-        grid-column: span 2;
+        gap: 1.25rem;
       }
     }
     @container (min-width: 1024px) {
       .wp-bento {
         grid-template-columns: repeat(12, 1fr);
-        gap: 2rem;
+        gap: 1.25rem;
       }
-    }
-    @container (min-width: 1280px) {
-      .wp-bento {
-        gap: 2.25rem;
-      }
-    }
-    /* span utilities written as plain CSS so they are independent of whichever
-       Tailwind version the host compiles (frontend uses v3, the App uses v4). */
-    @container (min-width: 1024px) {
+      /* span utilities written as plain CSS so they are independent of whichever
+         Tailwind version the host compiles (frontend uses v3, the App uses v4). */
       .wp-span-4 {
         grid-column: span 4;
       }
@@ -334,19 +330,20 @@
         grid-column: span 12;
       }
     }
+    @container (min-width: 1440px) {
+      .wp-bento {
+        gap: 1.5rem;
+      }
+    }
   }
 
   /* Fallback for browsers without container queries: the pre-@container
      viewport tiers. Kept so an older host still lays out, never 12 columns
      in a 340px pane. */
-  @supports not (container-type: inline) {
+  @supports not (container-type: inline-size) {
     @media (min-width: 768px) {
       .wp-bento {
-        grid-template-columns: repeat(2, 1fr);
-        gap: 1.75rem;
-      }
-      .wp-span-12 {
-        grid-column: span 2;
+        gap: 1.25rem;
       }
       .wp-col--2 {
         grid-template-columns: repeat(2, 1fr);
@@ -358,7 +355,7 @@
     @media (min-width: 1024px) {
       .wp-bento {
         grid-template-columns: repeat(12, 1fr);
-        gap: 2rem;
+        gap: 1.25rem;
       }
       .wp-span-4 {
         grid-column: span 4;
@@ -380,9 +377,6 @@
       }
     }
     @media (min-width: 1280px) {
-      .wp-bento {
-        gap: 2.25rem;
-      }
       .wp-col--3 {
         grid-template-columns: repeat(3, 1fr);
       }
@@ -394,11 +388,6 @@
     }
     @media (min-width: 1200px) {
       .wp-col--3wide {
-        grid-template-columns: repeat(3, 1fr);
-      }
-    }
-    @media (min-width: 1024px) {
-      .wp-col--2to3 {
         grid-template-columns: repeat(3, 1fr);
       }
     }
@@ -800,20 +789,104 @@
 }
 
 /* ------------------------------------------------------------------ *
- * Header rows — the wordmark row and the segmented tab row share one sticky
- * chrome element, so the tabs stay pinned without a height calculation.
+ * Top bar — brand · node picker · link status · window controls.
+ *
+ *   One sticky chrome row: the bar wraps (never overflows) and every
+ *   group is a flex item with min-width: 0, so a narrow pane stacks the
+ *   groups instead of squeezing them into unreadable slivers.
  * ------------------------------------------------------------------ */
-.wp-header-tabs {
-  border-top: 1px solid var(--hairline);
-}
-/* Layout for the top control bar + main shell (classes used in App.tsx). */
 .wp-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--bg) 86%, transparent);
+  backdrop-filter: blur(18px) saturate(1.15);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+  transition: background 300ms var(--ease-out-soft),
+    border-color 300ms var(--ease-out-soft);
+}
+.wp-topbar.is-scrolled {
+  background: color-mix(in oklab, var(--bg) 94%, transparent);
+  box-shadow: var(--shadow-raised-sm);
+}
+/* the control row: brand left, node picker + status + controls right */
+.wp-topbar-inner {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 8px 12px;
   min-width: 0;
+  padding: 0.6rem 1.25rem;
+}
+.wp-topbar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.wp-topbar-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: var(--radius-tile);
+  background: color-mix(in oklab, var(--c-live) 14%, transparent);
+  border: 1px solid color-mix(in oklab, var(--c-live) 30%, var(--hairline));
+  flex: 0 0 auto;
+}
+/* the node picker is the one control that may grow; everything else is fixed */
+.wp-topbar-node {
+  position: relative;
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 340px;
+}
+.wp-topbar-node-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  min-width: 0;
+  padding: 0.45rem 0.75rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.wp-topbar-node-btn > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wp-topbar-dropdown {
+  min-width: 260px;
+  max-width: min(420px, 90vw);
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--surface-hi);
+  backdrop-filter: blur(18px) saturate(1.15);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-raised);
+}
+.wp-topbar-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  flex: 0 0 auto;
+  padding: 0.3rem 0.65rem;
+  border-radius: var(--radius-track);
+  background: var(--well);
+  border: 1px solid var(--hairline);
 }
 .wp-topbar-controls {
   display: flex;
@@ -821,12 +894,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-}
-.wp-topbar-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
+  flex: 0 1 auto;
 }
 .wp-topbar-windows {
   display: flex;
@@ -834,6 +902,14 @@
   align-items: center;
   gap: 0.35rem;
   min-width: 0;
+  padding: 0.25rem;
+  border-radius: var(--radius-track);
+  background: var(--well);
+  border: 1px solid var(--hairline);
+}
+.wp-header-tabs {
+  border-top: 1px solid var(--hairline);
+  padding: 0.45rem 1.25rem 0.55rem;
 }
 .wp-header-tabs-inner {
   min-width: 0;
@@ -844,13 +920,50 @@
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  padding: 1.25rem 1.25rem 3rem;
+  padding: 1rem 1.25rem 2.5rem;
 }
 /* the rail scrolls horizontally when the segments do not fit the pane */
 .wp-tab-scroll {
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;
+}
+/* stream status line: one quiet row above the bento, never a squeezed column */
+.wp-stream-rail-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+  min-width: 0;
+  margin-bottom: 0.9rem;
+  padding: 0.45rem 0.85rem;
+  border-radius: var(--radius-tile);
+  background: var(--well);
+  border: 1px solid var(--hairline);
+}
+.wp-stream-rail-wrap > * {
+  min-width: 0;
+}
+/* footer: a quiet hairline strip under the whole console */
+.wp-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  min-width: 0;
+  padding: 0.7rem 1.25rem 1.1rem;
+  border-top: 1px solid var(--hairline);
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--ink-3);
+}
+.wp-footer > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ------------------------------------------------------------------ *
@@ -867,4 +980,201 @@
 }
 .wp-onboarding.is-unauthorized {
   border-color: color-mix(in oklab, var(--c-warn) 40%, var(--hairline));
+}
+
+/* ------------------------------------------------------------------ *
+ * Management-console layout — left nav rail + content body.
+ *
+ *   .wp-layout is the flex container that replaces the flat pile of
+ *   bento cards: the rail is the primary navigation (the top tab bar
+ *   stays as a secondary compact strip), and the body keeps the
+ *   full-width bento grid untouched.
+ * ------------------------------------------------------------------ */
+.wp-layout {
+  display: flex;
+  align-items: flex-start;
+  gap: 1.25rem;
+  min-width: 0;
+  width: 100%;
+  container-type: inline-size;
+}
+.wp-layout-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+}
+.wp-nav {
+  flex: 0 0 220px;
+  min-width: 220px;
+  width: 220px;
+  box-sizing: border-box;
+  position: sticky;
+  top: 0.75rem;
+  align-self: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  border-right: 1px solid var(--hairline);
+  padding: 0.5rem 0.75rem 0.5rem 0;
+  max-height: calc(100vh - 6rem);
+  overflow-y: auto;
+}
+.wp-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.6rem 0.85rem;
+  border-radius: var(--radius-tile);
+  font-weight: 700;
+  font-size: 0.78rem;
+  color: var(--ink-2);
+  cursor: pointer;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  font-family: inherit;
+  transition: background 200ms var(--ease-out-soft),
+    color 200ms var(--ease-out-soft),
+    box-shadow 200ms var(--ease-out-soft);
+}
+.wp-nav-item.is-active {
+  background: var(--well);
+  color: var(--ink);
+  box-shadow: var(--shadow-inset-sm),
+    inset 0 0 0 1px color-mix(in oklab, var(--c-live) 30%, transparent);
+}
+.wp-nav-item:hover {
+  background: var(--track);
+  color: var(--ink);
+}
+.wp-nav-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wp-section {
+  margin-top: 1.25rem;
+  min-width: 0;
+}
+.wp-section-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 800;
+  font-size: 0.8rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  margin-bottom: 0.7rem;
+  min-width: 0;
+}
+.wp-section-title::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--hairline);
+  min-width: 1rem;
+}
+.wp-kpi-strip {
+  display: grid;
+  /* min() keeps the minimum below the container's own width, so a narrow
+     pane gets one column instead of four 170px columns that overflow */
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  gap: 0.9rem;
+  margin-bottom: 0.25rem;
+  min-width: 0;
+}
+.wp-kpi {
+  padding: 0.9rem 1.1rem;
+  border-radius: var(--radius-bento);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-top-color: var(--hairline-strong);
+  box-shadow: var(--shadow-raised-sm);
+  min-width: 0;
+  overflow: hidden;
+}
+.wp-kpi-value {
+  font-size: 1.45rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "lnum" 1;
+  line-height: 1.1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wp-kpi-label {
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: var(--ink-3);
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  margin-top: 0.25rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Narrow pane: the rail collapses to icon-only; the body keeps full width.
+   These rules target .wp-nav / .wp-nav-item (descendants of the .wp-layout
+   container), so the @container query measures .wp-layout correctly. */
+@container (max-width: 900px) {
+  .wp-nav {
+    flex: 0 0 64px;
+    min-width: 64px;
+    width: 64px;
+    padding: 0.5rem 0.4rem;
+  }
+  .wp-nav-item {
+    justify-content: center;
+    padding: 0.6rem 0.4rem;
+  }
+  .wp-nav-item span {
+    display: none;
+  }
+}
+/* Very narrow pane (docked Canvas ~340px): the rail becomes a horizontal
+   strip above the body, so the content keeps the full width.
+   .wp-layout cannot query *itself* (a container query measures the nearest
+   ancestor container, never the element), so the column direction is driven
+   by a viewport media query; the child rules stay container-driven. */
+@media (max-width: 620px) {
+  .wp-layout {
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  /* in a column flex, flex: 1 1 auto sizes the *height*; the body must be
+     pinned to the full inline size or it collapses to its content width */
+  .wp-layout-body {
+    flex: 0 0 auto;
+    width: 100%;
+    min-width: 0;
+  }
+  .wp-nav {
+    position: static;
+    flex: 0 0 auto;
+    width: 100%;
+    min-width: 0;
+    max-height: none;
+    flex-direction: row;
+    flex-wrap: wrap;
+    border-right: 0;
+    border-bottom: 1px solid var(--hairline);
+    padding: 0.4rem 0 0.6rem;
+  }
+  .wp-nav-item {
+    width: auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .wp-nav-item span {
+    display: inline;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
