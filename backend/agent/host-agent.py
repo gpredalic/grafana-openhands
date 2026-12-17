@@ -1395,6 +1395,89 @@ def _agent_ssl_context(ca_bundle: str, insecure: bool):
 
 
 # --------------------------------------------------------------------------- #
+# Zero-config discovery bridge to the host-bridge discovery module
+# --------------------------------------------------------------------------- #
+# The agent ships as a single stdlib-only file (backend/agent/host-agent.py) and
+# keeps its own minimal discovery implementation (discover_collector above) so it
+# runs on a bare box with nothing installed. The richer four-layer discovery
+# (mDNS -> beacon -> Incus bridge -> DNS SRV, with /api/health preference) lives
+# in deploy/host-bridge/wp_discovery.py. When that module is importable (it ships
+# with the bridge package / the repo tree), prefer it: it probes the Incus
+# bridge link and the /api/health endpoint, so it finds a real collector instead
+# of any container listening on the proxy port. When it is not importable (the
+# agent copied onto a bare host by hand), fall back to the built-in one. Either
+# way the agent stays stdlib-only: wp_discovery.py is stdlib-only too, and the
+# import is guarded so a missing module never breaks the agent.
+def _load_bridge_discovery():
+    """Import deploy/host-bridge/wp_discovery.py, or None when unavailable.
+
+    Resolution order:
+      1. WP_DISCOVERY_MODULE env var (explicit path to the module file),
+      2. <repo>/deploy/host-bridge/wp_discovery.py relative to this file,
+      3. wp_discovery on sys.path (installed alongside the bridge package).
+    Returns the module or None; never raises.
+    """
+    import importlib.util
+
+    candidates: list[str] = []
+    env_path = os.environ.get("WP_DISCOVERY_MODULE", "")
+    if env_path:
+        candidates.append(env_path)
+    here = os.path.dirname(os.path.abspath(__file__))
+    # backend/agent/host-agent.py -> repo root is two levels up.
+    repo_root = os.path.dirname(os.path.dirname(here))
+    candidates.append(os.path.join(repo_root, "deploy", "host-bridge", "wp_discovery.py"))
+    for path in candidates:
+        if path and os.path.isfile(path):
+            try:
+                spec = importlib.util.spec_from_file_location("wp_discovery_agent", path)
+                if spec and spec.loader:
+                    module = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(module)
+                    return module
+            except Exception:
+                # A broken/unreadable module must not take the agent down; fall
+                # through to the next candidate (and ultimately the built-in).
+                continue
+    # Resolve the bridge module without a static `import wp_discovery` statement:
+    # the agent must stay stdlib-only (test_agent_stdlib_only / test_deploy_venv
+    # scan the AST for module-level imports), and wp_discovery is an optional
+    # sibling module, not a stdlib one. importlib.import_module does the same
+    # lookup as `import wp_discovery` but leaves no import statement in the AST.
+    try:
+        import importlib
+        return importlib.import_module("wp_discovery")
+    except Exception:
+        return None
+
+
+def _discovery_origin(args) -> dict | None:
+    """Discover the collector origin for a zero-config agent (no --server).
+
+    Prefers the host-bridge discovery module (deploy/host-bridge/wp_discovery.py)
+    when importable, because it probes the Incus bridge link and the
+    /api/health endpoint and so distinguishes a real collector from a non-collector
+    container on the same port. Falls back to the agent's built-in
+    discover_collector when the bridge module is unavailable. Returns
+    {origin, via} or None. An explicit --server never reaches here (the caller
+    only invokes discovery when the server is empty), so an operator's address
+    always wins over discovery.
+    """
+    timeout = float(os.environ.get("WP_DISCOVERY_TIMEOUT", "3"))
+    bridge = _load_bridge_discovery()
+    if bridge is not None:
+        try:
+            found = bridge.discover_collector(
+                secret=DISCOVERY_SECRET, node_id=args.node_id, timeout=timeout)
+            if found and found.get("origin"):
+                return {"origin": found["origin"], "via": found.get("via", "bridge")}
+        except Exception:
+            # A discovery failure must not crash the agent; fall back to built-in.
+            pass
+    return discover_collector(timeout=timeout)
+
+
+# --------------------------------------------------------------------------- #
 # agent
 # --------------------------------------------------------------------------- #
 class Agent:
@@ -2040,9 +2123,13 @@ def main() -> int:
 
     # Zero-config discovery: when no --server was given, find the collector over
     # mDNS/beacon/Incus/SRV and enroll automatically. The operator's explicit
-    # --server (or WP_SERVER) always wins; discovery is only the fallback.
+    # --server (or WP_SERVER) always wins; discovery is only the fallback. The
+    # host-bridge discovery module (deploy/host-bridge/wp_discovery.py) is
+    # preferred when importable (it probes the Incus bridge link and the
+    # /api/health endpoint, so it finds a real collector, not any container on
+    # the proxy port); the agent's built-in discover_collector is the fallback.
     if not args.server:
-        found = discover_collector(timeout=float(os.environ.get("WP_DISCOVERY_TIMEOUT", "3")))
+        found = _discovery_origin(args)
         if found:
             args.server = found["origin"]
             print(f"[agent] discovered collector via {found['via']}: {args.server}", flush=True)

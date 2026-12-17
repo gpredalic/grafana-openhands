@@ -18,6 +18,13 @@
 # `environmentFile` (WP_NODE_TOKEN) and the CA bundle from the same file
 # (WP_CA_BUNDLE) — never passed on the command line, because argv is
 # world-readable through /proc/<pid>/cmdline.
+#
+# ZERO-CONFIG AGENT: `services.workstation-pulse-agent.enable = true;` with NO
+# serverUrl needs no hardcoded IP. When serverUrl is empty the unit omits
+# --server entirely, so the agent auto-discovers the collector over the
+# zero-config discovery protocol (mDNS/beacon/Incus/SRV, via
+# deploy/host-bridge/wp_discovery.py) and enrolls automatically. An explicit
+# serverUrl always wins over discovery (passed through verbatim).
 { config, lib, pkgs, ... }:
 
 let
@@ -39,6 +46,17 @@ let
   # what argparse accepts for a single-token value.)
   pinArgs = lib.optional (cfg.pinnedServices != [ ])
     ("--pin=" + lib.concatStringsSep "," cfg.pinnedServices);
+
+  # ---- zero-config agent discovery ---------------------------------------- #
+  # The agent is zero-config on NixOS: `services.workstation-pulse-agent.enable
+  # = true;` with NO serverUrl needs no hardcoded IP. When serverUrl is empty the
+  # unit must NOT pass an empty `--server ""` (that would pin the agent to an
+  # empty origin and disable push); instead --server is omitted entirely so the
+  # agent auto-discovers the collector over the zero-config discovery protocol
+  # (mDNS/beacon/Incus/SRV, via deploy/host-bridge/wp_discovery.py) and enrolls
+  # automatically. An explicit serverUrl always wins: it is passed through
+  # verbatim and discovery is skipped by the agent.
+  agentServerArgs = lib.optional (cfg.serverUrl != "") ["--server" cfg.serverUrl];
 
   # ---- telemetry-bridge module ------------------------------------------- #
   bridgeCfg = config.services.telemetry-bridge;
@@ -152,10 +170,14 @@ in {
       default = "";
       description = ''
         Collector base URL the agent pushes to (e.g. https://<collector-host>:8543).
-        When empty, the agent discovers the collector over the zero-config
-        discovery protocol (mDNS/beacon/Incus/SRV) and enrolls automatically —
-        set WP_DISCOVERY_SECRET in the environment file for the cryptographic
-        enrollment path. An explicit serverUrl always wins over discovery.
+        When empty (the default), the agent is fully zero-config: the systemd unit
+        omits --server entirely and the agent discovers the collector over the
+        zero-config discovery protocol (mDNS/beacon/Incus/SRV, via
+        deploy/host-bridge/wp_discovery.py) and enrolls automatically — no
+        hardcoded IP is required, so `services.workstation-pulse-agent.enable =
+        true;` alone works. Set WP_DISCOVERY_SECRET in the environment file for
+        the cryptographic enrollment path. An explicit serverUrl always wins over
+        discovery: it is passed through verbatim and discovery is skipped.
       '';
     };
 
@@ -206,10 +228,14 @@ in {
 
         serviceConfig = {
           Type = "simple";
+          # Zero-config: --server is passed ONLY when serverUrl is set. When it is
+          # empty (the default) the flag is omitted so the agent auto-discovers the
+          # collector (mDNS/beacon/Incus/SRV) instead of being pinned to an empty
+          # origin. An explicit serverUrl always wins over discovery.
           ExecStart = lib.escapeShellArgs ([
             "${package}/bin/workstation-pulse-agent"
             "--node-id" cfg.nodeId
-            "--server" cfg.serverUrl
+          ] ++ agentServerArgs ++ [
             "--interval" (toString cfg.interval)
           ] ++ pinArgs ++ cfg.extraArgs);
           Restart = "always";
