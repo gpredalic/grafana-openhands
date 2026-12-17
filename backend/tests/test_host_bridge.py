@@ -650,11 +650,11 @@ class HealthPreference(unittest.TestCase):
     """Incus-layer discovery prefers the candidate that answers /api/health.
 
     `incus list` order is alphabetical, so a non-collector container that
-    happens to listen on the proxy port (e.g. an "ai-dev" box) can precede the
-    real collector. Picking the first TCP-reachable candidate could therefore
-    pin the wrong container. Discovery must prefer the candidate whose
-    /api/health returns a collector payload, and fall back to the old
-    TCP-reachable / first-candidate behaviour when nothing answers.
+    happens to listen on the proxy port can precede the real collector. Picking
+    the first TCP-reachable candidate could therefore pin the wrong container.
+    Discovery must prefer the candidate whose /api/health returns a collector
+    payload, and fall back to the old TCP-reachable / first-candidate behaviour
+    when nothing answers.
     """
 
     def _discover_incus(self, candidates, health_ok, tcp_reachable):

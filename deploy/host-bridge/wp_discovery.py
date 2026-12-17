@@ -478,8 +478,8 @@ def discover_collector(secret: str = "", node_id: str = "",
         if candidates:
             # Prefer the candidate whose /api/health actually answers with a
             # collector payload: a non-collector container can listen on the
-            # same port (and `incus list` order is alphabetical, so e.g. an
-            # "ai-dev" container can precede the real collector). Fall back to
+            # same port (and `incus list` order is alphabetical, so a non-collector
+            # container can precede the real collector). Fall back to
             # the first TCP-reachable candidate, then to the first candidate,
             # so discovery still returns something when nothing answers.
             addr = next((a for a in candidates
