@@ -27,6 +27,7 @@ import json
 import os
 import secrets
 import socket
+import ssl
 import struct
 import subprocess
 import time
@@ -310,6 +311,68 @@ def _tcp_reachable(addr: str, port: int, timeout: float = 1.0) -> bool:
     return True
 
 
+def _health_ok(addr: str, port: int, timeout: float = 1.0) -> bool:
+    """True only if https://{addr}:{port}/api/health answers with a collector
+    health payload (HTTP 200 + a JSON body carrying a "status" or "nodes" key).
+
+    This is a fast, UNVERIFIED probe used only to tell a real collector apart
+    from a non-collector container that happens to listen on the same port:
+    the certificate is the container's self-signed one, so verification is
+    deliberately disabled. Stdlib only (ssl + socket), like the rest of this
+    module. Any error (timeout, refused, non-JSON, missing key) is False.
+    """
+    sock = None
+    try:
+        sock = socket.create_connection((addr, port), timeout=timeout)
+        ctx = ssl._create_unverified_context()
+        try:
+            tls = ctx.wrap_socket(sock, server_hostname=addr)
+        except (ssl.SSLError, OSError):
+            return False
+        try:
+            tls.settimeout(timeout)
+            request = (
+                "GET /api/health HTTP/1.1\r\n"
+                "Host: %s:%d\r\n"
+                "Connection: close\r\n"
+                "Accept: application/json\r\n"
+                "\r\n" % (addr, port)
+            )
+            tls.sendall(request.encode("ascii"))
+            chunks = []
+            while True:
+                chunk = tls.recv(4096)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                if sum(len(c) for c in chunks) > 65536:
+                    break
+        finally:
+            try:
+                tls.close()
+            except OSError:
+                pass
+        raw = b"".join(chunks)
+        head, _, body = raw.partition(b"\r\n\r\n")
+        status_line = head.split(b"\r\n", 1)[0]
+        parts = status_line.split()
+        if len(parts) < 2 or not parts[1].isdigit() or int(parts[1]) != 200:
+            return False
+        try:
+            payload = json.loads(body.decode("utf-8", "replace"))
+        except (ValueError, UnicodeDecodeError):
+            return False
+        return isinstance(payload, dict) and ("status" in payload or "nodes" in payload)
+    except OSError:
+        return False
+    finally:
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+
 def incus_bridge_peers() -> list[dict]:
     peers: list[dict] = []
     if _run(["which", "incus"]).strip():
@@ -413,13 +476,17 @@ def discover_collector(secret: str = "", node_id: str = "",
         candidates = [p.get("address") for p in incus_bridge_peers()
                       if p.get("address")]
         if candidates:
-            # Prefer the first candidate whose proxy port actually accepts a
-            # TCP connect: a container running both Incus and Docker reports
-            # internal bridge addresses (e.g. docker0) that are unreachable
-            # from the host, and dict order can put those first. Fall back to
-            # the first candidate so discovery still returns something.
+            # Prefer the candidate whose /api/health actually answers with a
+            # collector payload: a non-collector container can listen on the
+            # same port (and `incus list` order is alphabetical, so e.g. an
+            # "ai-dev" container can precede the real collector). Fall back to
+            # the first TCP-reachable candidate, then to the first candidate,
+            # so discovery still returns something when nothing answers.
             addr = next((a for a in candidates
-                         if _tcp_reachable(a, 8543, 1.0)), candidates[0])
+                         if _health_ok(a, 8543, 1.0)), None)
+            if addr is None:
+                addr = next((a for a in candidates
+                             if _tcp_reachable(a, 8543, 1.0)), candidates[0])
             return {"origin": f"http://{addr}:8543", "via": "incus",
                     "node_id": node_id}
     if LAYER_SRV:

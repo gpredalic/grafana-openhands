@@ -39,6 +39,7 @@ import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 BRIDGE = REPO / "deploy" / "host-bridge" / "wp-host-bridge.py"
+BRIDGE_DISCOVERY = REPO / "deploy" / "host-bridge" / "wp_discovery.py"
 
 
 def _load_bridge():
@@ -49,7 +50,16 @@ def _load_bridge():
     return module
 
 
+def _load_bridge_discovery():
+    spec = importlib.util.spec_from_file_location("wp_discovery_test", BRIDGE_DISCOVERY)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 bridge = _load_bridge()
+bridge_discovery = _load_bridge_discovery()
 
 HELLO = b"\x16\x03\x01\x00\x28\x01\x00\x00\x24\x03\x03\xab"  # a plausible ClientHello
 
@@ -634,6 +644,236 @@ class DiscoveryRetry(unittest.TestCase):
             bridge.log.removeHandler(handler)
         self.assertTrue(any("retrying" in m for m in records),
                         "expected a retry warning in the log, got %r" % records)
+
+
+class HealthPreference(unittest.TestCase):
+    """Incus-layer discovery prefers the candidate that answers /api/health.
+
+    `incus list` order is alphabetical, so a non-collector container that
+    happens to listen on the proxy port (e.g. an "ai-dev" box) can precede the
+    real collector. Picking the first TCP-reachable candidate could therefore
+    pin the wrong container. Discovery must prefer the candidate whose
+    /api/health returns a collector payload, and fall back to the old
+    TCP-reachable / first-candidate behaviour when nothing answers.
+    """
+
+    def _discover_incus(self, candidates, health_ok, tcp_reachable):
+        """Run discover_collector's Incus layer against scripted probes.
+
+        `candidates` is the ordered list incus_bridge_peers() would return;
+        `health_ok` / `tcp_reachable` are dicts addr -> bool. mDNS/beacon/SRV
+        layers are disabled so only the Incus layer runs. Returns the result.
+        """
+        original = (bridge_discovery.LAYER_MDNS, bridge_discovery.LAYER_BEACON,
+                    bridge_discovery.LAYER_INCUS, bridge_discovery.LAYER_SRV,
+                    bridge_discovery.incus_bridge_peers,
+                    bridge_discovery._health_ok, bridge_discovery._tcp_reachable)
+        bridge_discovery.LAYER_MDNS = False
+        bridge_discovery.LAYER_BEACON = False
+        bridge_discovery.LAYER_INCUS = True
+        bridge_discovery.LAYER_SRV = False
+        bridge_discovery.incus_bridge_peers = lambda: [
+            {"address": a, "name": "c%d" % i, "via": "incus"}
+            for i, a in enumerate(candidates)]
+        bridge_discovery._health_ok = lambda a, p, t=1.0: health_ok.get(a, False)
+        bridge_discovery._tcp_reachable = lambda a, p, t=1.0: tcp_reachable.get(a, False)
+        try:
+            return bridge_discovery.discover_collector(secret="", node_id="n1")
+        finally:
+            (bridge_discovery.LAYER_MDNS, bridge_discovery.LAYER_BEACON,
+             bridge_discovery.LAYER_INCUS, bridge_discovery.LAYER_SRV,
+             bridge_discovery.incus_bridge_peers,
+             bridge_discovery._health_ok,
+             bridge_discovery._tcp_reachable) = original
+
+    def test_prefers_health_ok_candidate_over_first_tcp_reachable(self):
+        # A is TCP-reachable but does NOT answer /api/health; B does.
+        result = self._discover_incus(
+            ["192.0.2.10", "192.0.2.11"],
+            health_ok={"192.0.2.11": True},
+            tcp_reachable={"192.0.2.10": True, "192.0.2.11": True})
+        self.assertIsNotNone(result)
+        self.assertEqual(result["origin"], "http://192.0.2.11:8543",
+                         "must pick the /api/health-OK candidate, not the first reachable")
+        self.assertEqual(result["via"], "incus")
+        self.assertEqual(result["node_id"], "n1")
+
+    def test_falls_back_to_first_tcp_reachable_when_no_health(self):
+        # Nothing answers /api/health; A is TCP-reachable, B is not.
+        result = self._discover_incus(
+            ["192.0.2.10", "192.0.2.11"],
+            health_ok={},
+            tcp_reachable={"192.0.2.10": True})
+        self.assertIsNotNone(result)
+        self.assertEqual(result["origin"], "http://192.0.2.10:8543",
+                         "with no health-OK candidate, fall back to TCP-reachable")
+
+    def test_falls_back_to_first_candidate_when_nothing_reachable(self):
+        # Nothing answers /api/health and nothing is TCP-reachable: still
+        # return the first candidate so discovery does not come up empty.
+        result = self._discover_incus(
+            ["192.0.2.10", "192.0.2.11"],
+            health_ok={},
+            tcp_reachable={})
+        self.assertIsNotNone(result)
+        self.assertEqual(result["origin"], "http://192.0.2.10:8543",
+                         "must still return the first candidate as a last resort")
+
+    def test_health_ok_helper_parses_a_collector_payload(self):
+        """_health_ok is True only for HTTP 200 + JSON with status/nodes."""
+        import io
+
+        class _FakeTLS:
+            def __init__(self, response):
+                self._buf = io.BytesIO(response)
+
+            def settimeout(self, _t):
+                pass
+
+            def sendall(self, _data):
+                pass
+
+            def recv(self, _n):
+                return self._buf.read(4096)
+
+            def close(self):
+                pass
+
+        class _FakeSock:
+            def close(self):
+                pass
+
+        def run_with(response):
+            original_create = bridge_discovery.socket.create_connection
+            original_ctx_factory = bridge_discovery.ssl._create_unverified_context
+            bridge_discovery.socket.create_connection = lambda addr, timeout=1.0: _FakeSock()
+            ctx = original_ctx_factory()
+            ctx.wrap_socket = lambda sock, server_hostname=None: _FakeTLS(response)
+            bridge_discovery.ssl._create_unverified_context = lambda: ctx
+            try:
+                return bridge_discovery._health_ok("192.0.2.10", 8543, 1.0)
+            finally:
+                bridge_discovery.socket.create_connection = original_create
+                bridge_discovery.ssl._create_unverified_context = original_ctx_factory
+
+        ok_body = b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n' \
+                  b'{"status":"ok","nodes":2}'
+        self.assertTrue(run_with(ok_body))
+        # HTTP 200 but no status/nodes key -> not a collector.
+        self.assertFalse(run_with(
+            b'HTTP/1.1 200 OK\r\n\r\n{"hello":"world"}'))
+        # Non-200 status -> not a collector.
+        self.assertFalse(run_with(
+            b'HTTP/1.1 500 Internal Server Error\r\n\r\n{"status":"ok"}'))
+        # Non-JSON body -> not a collector.
+        self.assertFalse(run_with(
+            b'HTTP/1.1 200 OK\r\n\r\n<html>not json</html>'))
+
+
+class RediscoverOnFailure(unittest.TestCase):
+    """Consecutive upstream failures trigger a background re-discovery.
+
+    When --discover is enabled and the collector container is recreated, its
+    bridge address changes and every connect fails. After a threshold of
+    consecutive failures the bridge must re-run discovery in the background and
+    hot-swap self.upstream, without blocking the accept loop and without
+    raising SystemExit.
+    """
+
+    def _make_bridge(self, discover_enabled=True, rediscover_after=3):
+        counters = bridge.Counters()
+        upstream = bridge.Upstream("192.0.2.10", 8543)
+        return bridge.Bridge(upstream, bridge.parse_allow(["192.0.2.0/24"]),
+                             counters, discover_enabled=discover_enabled,
+                             rediscover_after=rediscover_after)
+
+    def test_consecutive_failures_trigger_rediscovery_and_swap(self):
+        calls = {"n": 0}
+        done = threading.Event()
+
+        def fake_discover(secret="", node_id="", timeout=3.0):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return None  # first re-discovery pass finds nothing
+            done.set()
+            return {"origin": "http://192.0.2.77:8543", "via": "incus"}
+
+        original_discover = bridge.wp_discovery.discover_collector
+        bridge.wp_discovery.discover_collector = fake_discover
+        bridge_ = self._make_bridge(rediscover_after=2)
+        # Stub connect to always fail, and _peek/peer_allowed so serve() reaches
+        # the upstream.connect() call without a real socket. _peek is a
+        # staticmethod, so the stub must be one too (a plain lambda would be
+        # bound as a method and receive self as its first argument).
+        bridge_.upstream.connect = lambda: (_ for _ in ()).throw(OSError("refused"))
+        original_peek = bridge.Bridge._peek
+        bridge.Bridge._peek = staticmethod(lambda client: HELLO)
+        original_allowed = bridge.peer_allowed
+        bridge.peer_allowed = lambda peer, nets: True
+        client_a, client_b = socket.socketpair()[:1], socket.socketpair()[:1]
+        try:
+            # Two consecutive failures -> threshold (2) reached -> re-discovery.
+            bridge_.serve(client_a[0], ("192.0.2.5", 1234))
+            bridge_.serve(client_b[0], ("192.0.2.6", 1234))
+            self.assertEqual(bridge_.counters.values["upstream_errors"], 2)
+            self.assertEqual(bridge_._consecutive_failures, 2)
+            # The first pass found nothing; drive a second one (the threshold is
+            # still reached because the counter only resets on a successful
+            # connect or a successful swap) and wait for the swap.
+            bridge_._maybe_rediscover()
+            self.assertTrue(done.wait(5.0), "re-discovery did not complete")
+            self.assertGreaterEqual(calls["n"], 2,
+                                    "re-discovery must have been triggered")
+            # The pass returned a new origin: the upstream must be swapped.
+            self.assertEqual(bridge_.upstream.host, "192.0.2.77")
+            self.assertEqual(bridge_.upstream.port, 8543)
+            self.assertEqual(bridge_._consecutive_failures, 0,
+                             "failure counter resets after a successful swap")
+        finally:
+            bridge.Bridge._peek = original_peek
+            bridge.peer_allowed = original_allowed
+            bridge.wp_discovery.discover_collector = original_discover
+            for sock in (client_a[0], client_b[0]):
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+    def test_no_rediscovery_when_discover_disabled(self):
+        """A static --upstream deployment never re-discovers."""
+        calls = {"n": 0}
+
+        def fake_discover(secret="", node_id="", timeout=3.0):
+            calls["n"] += 1
+            return {"origin": "http://192.0.2.77:8543", "via": "incus"}
+
+        original_discover = bridge.wp_discovery.discover_collector
+        bridge.wp_discovery.discover_collector = fake_discover
+        bridge_ = self._make_bridge(discover_enabled=False, rediscover_after=1)
+        bridge_.upstream.connect = lambda: (_ for _ in ()).throw(OSError("refused"))
+        original_peek = bridge.Bridge._peek
+        bridge.Bridge._peek = staticmethod(lambda client: HELLO)
+        original_allowed = bridge.peer_allowed
+        bridge.peer_allowed = lambda peer, nets: True
+        client, _ = socket.socketpair()
+        try:
+            bridge_.serve(client, ("192.0.2.5", 1234))
+            time.sleep(0.2)
+            self.assertEqual(calls["n"], 0,
+                             "re-discovery must not run when --discover is off")
+            self.assertEqual(bridge_.upstream.host, "192.0.2.10",
+                             "upstream must not be swapped when --discover is off")
+        finally:
+            bridge.Bridge._peek = original_peek
+            bridge.peer_allowed = original_allowed
+            bridge.wp_discovery.discover_collector = original_discover
+            client.close()
+
+    def test_success_resets_the_failure_counter(self):
+        bridge_ = self._make_bridge(rediscover_after=5)
+        bridge_._consecutive_failures = 4
+        bridge_._note_upstream_success()
+        self.assertEqual(bridge_._consecutive_failures, 0)
 
 
 if __name__ == "__main__":

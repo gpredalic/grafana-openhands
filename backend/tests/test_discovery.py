@@ -44,6 +44,118 @@ def _load_bridge_discovery():
 bridge_discovery = _load_bridge_discovery()
 
 
+class IncusHealthPreference(unittest.TestCase):
+    """The Incus layer prefers the candidate that answers /api/health.
+
+    `incus list` order is alphabetical, so a non-collector container that
+    happens to listen on the proxy port can precede the real collector. The
+    layer must pick the candidate whose /api/health returns a collector
+    payload, and fall back to the first TCP-reachable candidate (then the
+    first candidate) when nothing answers.
+    """
+
+    def _discover_incus(self, candidates, health_ok, tcp_reachable):
+        original = (bridge_discovery.LAYER_MDNS, bridge_discovery.LAYER_BEACON,
+                    bridge_discovery.LAYER_INCUS, bridge_discovery.LAYER_SRV,
+                    bridge_discovery.incus_bridge_peers,
+                    bridge_discovery._health_ok, bridge_discovery._tcp_reachable)
+        bridge_discovery.LAYER_MDNS = False
+        bridge_discovery.LAYER_BEACON = False
+        bridge_discovery.LAYER_INCUS = True
+        bridge_discovery.LAYER_SRV = False
+        bridge_discovery.incus_bridge_peers = lambda: [
+            {"address": a, "name": "c%d" % i, "via": "incus"}
+            for i, a in enumerate(candidates)]
+        bridge_discovery._health_ok = lambda a, p, t=1.0: health_ok.get(a, False)
+        bridge_discovery._tcp_reachable = lambda a, p, t=1.0: tcp_reachable.get(a, False)
+        try:
+            return bridge_discovery.discover_collector(secret="", node_id="n1")
+        finally:
+            (bridge_discovery.LAYER_MDNS, bridge_discovery.LAYER_BEACON,
+             bridge_discovery.LAYER_INCUS, bridge_discovery.LAYER_SRV,
+             bridge_discovery.incus_bridge_peers,
+             bridge_discovery._health_ok,
+             bridge_discovery._tcp_reachable) = original
+
+    def test_prefers_health_ok_candidate_over_first_tcp_reachable(self):
+        result = self._discover_incus(
+            ["192.0.2.10", "192.0.2.11"],
+            health_ok={"192.0.2.11": True},
+            tcp_reachable={"192.0.2.10": True, "192.0.2.11": True})
+        self.assertIsNotNone(result)
+        self.assertEqual(result["origin"], "http://192.0.2.11:8543",
+                         "must pick the /api/health-OK candidate, not the first reachable")
+        self.assertEqual(result["via"], "incus")
+
+    def test_falls_back_to_first_tcp_reachable_when_no_health(self):
+        result = self._discover_incus(
+            ["192.0.2.10", "192.0.2.11"],
+            health_ok={},
+            tcp_reachable={"192.0.2.10": True})
+        self.assertIsNotNone(result)
+        self.assertEqual(result["origin"], "http://192.0.2.10:8543",
+                         "with no health-OK candidate, fall back to TCP-reachable")
+
+    def test_falls_back_to_first_candidate_when_nothing_reachable(self):
+        result = self._discover_incus(
+            ["192.0.2.10", "192.0.2.11"],
+            health_ok={},
+            tcp_reachable={})
+        self.assertIsNotNone(result)
+        self.assertEqual(result["origin"], "http://192.0.2.10:8543",
+                         "must still return the first candidate as a last resort")
+
+    def test_health_ok_helper_parses_a_collector_payload(self):
+        """_health_ok is True only for HTTP 200 + JSON with status/nodes."""
+        import io
+
+        class _FakeTLS:
+            def __init__(self, response):
+                self._buf = io.BytesIO(response)
+
+            def settimeout(self, _t):
+                pass
+
+            def sendall(self, _data):
+                pass
+
+            def recv(self, _n):
+                return self._buf.read(4096)
+
+            def close(self):
+                pass
+
+        class _FakeSock:
+            def close(self):
+                pass
+
+        def run_with(response):
+            original_create = bridge_discovery.socket.create_connection
+            original_ctx_factory = bridge_discovery.ssl._create_unverified_context
+            bridge_discovery.socket.create_connection = lambda addr, timeout=1.0: _FakeSock()
+            ctx = original_ctx_factory()
+            ctx.wrap_socket = lambda sock, server_hostname=None: _FakeTLS(response)
+            bridge_discovery.ssl._create_unverified_context = lambda: ctx
+            try:
+                return bridge_discovery._health_ok("192.0.2.10", 8543, 1.0)
+            finally:
+                bridge_discovery.socket.create_connection = original_create
+                bridge_discovery.ssl._create_unverified_context = original_ctx_factory
+
+        ok_body = b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n' \
+                  b'{"status":"ok","nodes":2}'
+        self.assertTrue(run_with(ok_body))
+        # HTTP 200 but no status/nodes key -> not a collector.
+        self.assertFalse(run_with(
+            b'HTTP/1.1 200 OK\r\n\r\n{"hello":"world"}'))
+        # Non-200 status -> not a collector.
+        self.assertFalse(run_with(
+            b'HTTP/1.1 500 Internal Server Error\r\n\r\n{"status":"ok"}'))
+        # Non-JSON body -> not a collector.
+        self.assertFalse(run_with(
+            b'HTTP/1.1 200 OK\r\n\r\n<html>not json</html>'))
+
+
 class EnrollmentHandshake(unittest.TestCase):
     """The HMAC challenge/verify both sides use to prove they hold the secret."""
 

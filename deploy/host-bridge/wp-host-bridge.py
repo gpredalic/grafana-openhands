@@ -86,6 +86,13 @@ DEFAULT_COLLECTOR_PORT = 8090
 DEFAULT_PROXY_PORT = 8543
 IDLE_TIMEOUT = 180.0     # longer than the 45s WS ping interval, so real streams survive
 MAX_SESSION_SECONDS = 24 * 3600
+# Re-discovery after consecutive upstream failures: when --discover is enabled
+# and the bridge sees this many connect failures in a row, the upstream has
+# probably moved (a recreated container gets a new bridge address), so re-run
+# discovery in the background and hot-swap the upstream instead of failing
+# every connection until the unit is restarted by hand.
+REDISCOVER_AFTER_FAILURES = int(os.environ.get("WP_BRIDGE_REDISCOVER_AFTER_FAILURES", "5"))
+REDISCOVER_TIMEOUT = 3.0  # short: the background thread must not hang the unit
 
 
 class Deny(Exception):
@@ -237,13 +244,24 @@ class Bridge:
     onto the host for no security gain.
     """
 
-    def __init__(self, upstream, nets, counters, idle_timeout=IDLE_TIMEOUT):
+    def __init__(self, upstream, nets, counters, idle_timeout=IDLE_TIMEOUT,
+                 discover_enabled=False, rediscover_after=REDISCOVER_AFTER_FAILURES):
         self.upstream = upstream
         self.nets = nets
         self.counters = counters
         self.idle_timeout = idle_timeout
         self.socket = None
         self._stop = threading.Event()
+        # Re-discovery on consecutive upstream failures (only when --discover):
+        # a recreated collector container gets a new bridge address, so after
+        # `rediscover_after` connect failures in a row, re-run discovery in the
+        # background and hot-swap self.upstream instead of failing every
+        # connection until the unit is restarted by hand.
+        self._discover_enabled = bool(discover_enabled)
+        self._rediscover_after = max(1, int(rediscover_after))
+        self._consecutive_failures = 0
+        self._rediscover_lock = threading.Lock()
+        self._rediscover_in_flight = False
 
     # ---------------- one relayed connection ----------------
     @staticmethod
@@ -300,8 +318,10 @@ class Bridge:
         except (OSError, Deny) as exc:
             self.counters.bump("upstream_errors")
             log.warning("upstream unavailable for %s: %s", peer[0], exc)
+            self._note_upstream_failure()
             client.close()
             return
+        self._note_upstream_success()
 
         self.counters.bump("accepted")
         self.counters.bump("active")
@@ -317,6 +337,72 @@ class Bridge:
                 except OSError:
                     pass
                 sock.close()
+
+    def _note_upstream_failure(self):
+        """Track consecutive upstream connect failures; re-discover at the cap.
+
+        Only active when --discover is enabled: a static --upstream deployment
+        has nothing to re-discover, so the counter stays unused there.
+        """
+        if not self._discover_enabled:
+            return
+        self._consecutive_failures += 1
+        if self._consecutive_failures >= self._rediscover_after:
+            self._maybe_rediscover()
+
+    def _note_upstream_success(self):
+        self._consecutive_failures = 0
+
+    def _maybe_rediscover(self):
+        """Fire at most one background re-discovery at a time; never block.
+
+        The accept loop must not wait on discovery, so the work runs in a
+        daemon thread guarded by a lock + in-flight flag: while one pass is
+        running, further failures are ignored until it finishes.
+        """
+        with self._rediscover_lock:
+            if self._rediscover_in_flight:
+                return
+            self._rediscover_in_flight = True
+        worker = threading.Thread(target=self._rediscover_worker,
+                                  daemon=True, name="rediscover")
+        worker.start()
+
+    def _rediscover_worker(self):
+        try:
+            found = wp_discovery.discover_collector(
+                secret=os.environ.get("WP_DISCOVERY_SECRET", ""),
+                timeout=REDISCOVER_TIMEOUT)
+            if not found or not found.get("origin"):
+                log.warning("re-discovery found no collector; keeping upstream %s:%s",
+                            self.upstream.host, self.upstream.port)
+                return
+            # Same scheme-stripping as main(): the discovered origin is
+            # http(s)://host:port; the bridge relays to the proxy's host:port.
+            _scheme, _, hostport = found["origin"].partition("://")
+            hostport = hostport.rstrip("/")
+            up_host, _, up_port_text = hostport.rpartition(":")
+            if not up_port_text.isdigit():
+                up_host, _, up_port_text = up_host.rpartition(":")
+            if not up_host or not up_port_text.isdigit():
+                log.warning("re-discovery returned an unusable origin %r",
+                            found["origin"])
+                return
+            new_upstream = Upstream(up_host, int(up_port_text), pin=self.upstream.pin)
+            if (new_upstream.host == self.upstream.host
+                    and new_upstream.port == self.upstream.port):
+                log.info("re-discovery found the same upstream %s:%s; nothing to swap",
+                         up_host, up_port_text)
+                return
+            self.upstream = new_upstream
+            self._consecutive_failures = 0
+            log.info("hot-swapped upstream to %s:%s via %s re-discovery",
+                     up_host, up_port_text, found.get("via", "?"))
+        except Exception:  # re-discovery must never take the listener down
+            log.exception("re-discovery failed")
+        finally:
+            with self._rediscover_lock:
+                self._rediscover_in_flight = False
 
     def _pump(self, client, remote):
         """Bidirectional copy, one read at a time, no protocol knowledge.
@@ -844,7 +930,8 @@ def main(argv=None):
 
     counters = Counters()
     bridge = Bridge(Upstream(up_host, int(up_port_text), pin=args.pin), nets, counters,
-                    idle_timeout=args.idle_timeout)
+                    idle_timeout=args.idle_timeout,
+                    discover_enabled=bool(args.discover))
 
     if args.status_file:
         def dump():
